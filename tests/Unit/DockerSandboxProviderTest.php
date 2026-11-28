@@ -171,10 +171,11 @@ final class DockerSandboxProviderTest extends TestCase
                 }
 
                 if (($command[1] ?? '') === 'image' && ($command[2] ?? '') === 'inspect') {
-                    $tag = $command[3] ?? '';
+                    $tag = $command[count($command) - 1];
+                    $stdout = in_array('--format', $command, true) ? "/workspace/restored\n" : '[]';
 
                     return isset($committed[$tag])
-                        ? ['exit_code' => 0, 'stdout' => '[]', 'stderr' => '']
+                        ? ['exit_code' => 0, 'stdout' => $stdout, 'stderr' => '']
                         : ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: No such image'];
                 }
 
@@ -230,6 +231,7 @@ final class DockerSandboxProviderTest extends TestCase
 
         $restored = $provider->restore($firstSnap);
         $this->assertSame($firstSnap, $restored->metadata['image']);
+        $this->assertSame('/workspace/restored', $restored->metadata['workdir']);
 
         $provider->deleteSnapshot($firstSnap);
         $provider->destroy($handle);

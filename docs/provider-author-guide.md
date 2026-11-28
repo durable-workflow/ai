@@ -40,7 +40,31 @@ public function capabilities(): ProviderCapabilities
 ```
 
 Add matching configuration beneath `durable-workflow-ai.drivers.acme` and set
-`DURABLE_AI_SANDBOX_DRIVER=acme`.
+`DURABLE_AI_SANDBOX_DRIVER=acme`. For a custom Daytona, Modal, or Kubernetes
+adapter, register `daytona`, `modal`, or `kubernetes` with its own factory and use
+that same driver name in configuration. Each factory defines the options it
+reads and resolves its credentials in the worker.
+
+## Configure the Docker driver
+
+The Laravel worker needs the Docker CLI and access to the Docker daemon that
+owns its containers and snapshot images. Publish the package configuration and
+set the driver on the worker.
+
+```dotenv
+DURABLE_AI_SANDBOX_DRIVER=docker
+DURABLE_AI_DOCKER_IMAGE=alpine:3.20
+DURABLE_AI_DOCKER_WORKDIR=/workspace
+DURABLE_AI_DOCKER_CPUS=1
+DURABLE_AI_DOCKER_MEMORY=512m
+DURABLE_AI_DOCKER_PIDS_LIMIT=128
+DURABLE_AI_DOCKER_NETWORK=none
+```
+
+Workers that share a daemon must use the same `DURABLE_AI_DOCKER_LEASE_ROOT`.
+Use durable storage for that directory so the next provision can reconcile
+expired leases after a worker restart. A snapshot retains the sandbox's working
+directory so relative tool paths resolve to the same location after restore.
 
 ## Required behavior
 
@@ -117,3 +141,12 @@ The E2B adapter's tests are examples of HTTP contract assertions. It uses
 `POST /sandboxes/{sandboxID}/timeout`, `DELETE /sandboxes/{sandboxID}`, the envd
 filesystem endpoints, and `process.Process/Start`. Its sandbox access token is
 retrieved within the activity and never stored in workflow history.
+
+Run the real Docker lifecycle test from a checkout with development
+dependencies installed and access to Docker. The test provisions a container,
+restores a snapshot, verifies the working directory and file, and deletes the
+fixture containers and image.
+
+```bash
+DURABLE_AI_DOCKER_INTEGRATION=1 vendor/bin/phpunit tests/Integration/DockerSandboxProviderTest.php
+```
