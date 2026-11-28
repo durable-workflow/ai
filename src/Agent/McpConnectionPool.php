@@ -8,6 +8,7 @@ use Closure;
 use DurableWorkflow\AI\Contracts\V1\McpTransport;
 use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * Worker-side connection pool for MCP server transports with idle-timeout
@@ -62,7 +63,7 @@ final class McpConnectionPool
         if (isset($this->connections[$server])) {
             $entry = $this->connections[$server];
 
-            if ($entry['transport']->isAlive()) {
+            if (self::transportIsAlive($entry['transport'])) {
                 $this->connections[$server]['last_used'] = $now;
 
                 return $entry['transport'];
@@ -93,7 +94,7 @@ final class McpConnectionPool
         $evicted = 0;
 
         foreach ($this->connections as $server => $entry) {
-            if (($now - $entry['last_used']) >= $this->idleTimeoutSeconds || ! $entry['transport']->isAlive()) {
+            if (($now - $entry['last_used']) >= $this->idleTimeoutSeconds || ! self::transportIsAlive($entry['transport'])) {
                 $this->close($server);
                 $evicted++;
             }
@@ -110,7 +111,12 @@ final class McpConnectionPool
 
         $transport = $this->connections[$server]['transport'];
         unset($this->connections[$server]);
-        $transport->close();
+
+        try {
+            $transport->close();
+        } catch (Throwable) {
+            // Best-effort cleanup; never mask caller failures or abort pool eviction.
+        }
     }
 
     public function closeAll(): void
@@ -143,6 +149,15 @@ final class McpConnectionPool
 
         if ($oldestServer !== null) {
             $this->close($oldestServer);
+        }
+    }
+
+    private static function transportIsAlive(McpTransport $transport): bool
+    {
+        try {
+            return $transport->isAlive();
+        } catch (Throwable) {
+            return false;
         }
     }
 }

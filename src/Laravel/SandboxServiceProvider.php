@@ -104,8 +104,8 @@ final class SandboxServiceProvider extends ServiceProvider
                 $config = $app->make('config');
 
                 return new McpConnectionPool(
-                    idleTimeoutSeconds: (int) $config->get('durable-workflow-ai.mcp.idle_timeout_seconds', 300),
-                    maxConnections: (int) $config->get('durable-workflow-ai.mcp.max_connections', 16),
+                    idleTimeoutSeconds: max(1, (int) $config->get('durable-workflow-ai.mcp.idle_timeout_seconds', 300)),
+                    maxConnections: max(1, (int) $config->get('durable-workflow-ai.mcp.max_connections', 16)),
                 );
             },
         );

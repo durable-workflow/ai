@@ -6,6 +6,7 @@ namespace DurableWorkflow\AI\Agent;
 
 use Closure;
 use InvalidArgumentException;
+use ReflectionClass;
 use Workflow\V2\Activity;
 use Workflow\V2\Support\ActivityOptions;
 
@@ -18,13 +19,13 @@ use function Workflow\V2\activity;
  */
 final class ActivityTool
 {
-    /** @var (Closure(array<string, mixed>): list<mixed>)|null */
+    /** @var (Closure(array<string, mixed>): array<int|string, mixed>)|null */
     private readonly ?Closure $argumentMapper;
 
     /**
      * @param  class-string<Activity>  $activityClass
      * @param  array<string, mixed>  $inputSchema
-     * @param  (callable(array<string, mixed>): list<mixed>)|null  $argumentMapper
+     * @param  (callable(array<string, mixed>): array<int|string, mixed>)|null  $argumentMapper
      */
     public function __construct(
         public readonly string $name,
@@ -38,9 +39,11 @@ final class ActivityTool
             throw new InvalidArgumentException('ActivityTool name must not be empty.');
         }
 
-        if (! is_subclass_of($activityClass, Activity::class)) {
+        if (! is_subclass_of($activityClass, Activity::class)
+            || ! (new ReflectionClass($activityClass))->isInstantiable()
+            || ! method_exists($activityClass, 'handle')) {
             throw new InvalidArgumentException(
-                "ActivityTool [{$name}] requires a [".Activity::class."] subclass; [{$activityClass}] given.",
+                "ActivityTool [{$name}] requires a concrete [".Activity::class."] subclass with a handle() method; [{$activityClass}] given.",
             );
         }
 
@@ -69,7 +72,7 @@ final class ActivityTool
     public function invoke(array $arguments = []): mixed
     {
         $callArguments = $this->argumentMapper !== null
-            ? ($this->argumentMapper)($arguments)
+            ? array_values(($this->argumentMapper)($arguments))
             : [$arguments];
 
         if ($this->options !== null) {

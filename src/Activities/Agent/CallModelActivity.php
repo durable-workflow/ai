@@ -7,13 +7,13 @@ namespace DurableWorkflow\AI\Activities\Agent;
 use DurableWorkflow\AI\Agent\ModelTurnRequest;
 use DurableWorkflow\AI\Agent\ModelTurnResponse;
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
-use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
+use DurableWorkflow\AI\Exceptions\AgentExecutionException;
 use DurableWorkflow\AI\Laravel\ModelManager;
 use DurableWorkflow\AI\Security\PayloadSizeGuard;
 use InvalidArgumentException;
-use RuntimeException;
 use Throwable;
 use Workflow\Exceptions\NonRetryableException;
+use Workflow\Exceptions\NonRetryableExceptionContract;
 use Workflow\V2\Activity;
 
 /**
@@ -39,39 +39,63 @@ final class CallModelActivity extends Activity
             $turnRequest = ModelTurnRequest::fromArray($request);
             $modelDriver = app(ModelManager::class)->driver($driver);
             $sizeGuard->maxOutputBytes($maxOutputBytes);
-        } catch (SandboxConfigurationException|InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             throw new NonRetryableException($exception->getMessage(), previous: $exception);
         }
 
         try {
             $response = $modelDriver->complete($turnRequest);
-        } catch (NonRetryableException $exception) {
-            throw new NonRetryableException(
-                $sizeGuard->clampOutput((string) $redactor->redact($exception->getMessage()), $maxOutputBytes),
-                $exception->getCode(),
-            );
         } catch (Throwable $exception) {
-            throw new RuntimeException(
-                $sizeGuard->clampOutput((string) $redactor->redact($exception->getMessage()), $maxOutputBytes),
-                $exception->getCode(),
+            $message = $sizeGuard->clampOutput(
+                (string) $redactor->redact($exception->getMessage()),
+                $maxOutputBytes,
             );
+            $code = is_int($exception->getCode()) ? $exception->getCode() : 0;
+
+            if ($exception instanceof NonRetryableExceptionContract) {
+                throw new NonRetryableException($message, $code);
+            }
+
+            throw new AgentExecutionException($message, $code);
         }
 
         $redactedContent = $sizeGuard->clampOutput(
             (string) $redactor->redact($response->content),
             $maxOutputBytes,
         );
+        $redactedToolCallsRaw = $redactor->redact($response->toolCalls);
         /** @var list<array{id: string, name: string, arguments: array<string, mixed>}> $redactedToolCalls */
-        $redactedToolCalls = is_array($redactor->redact($response->toolCalls))
-            ? $redactor->redact($response->toolCalls)
+        $redactedToolCalls = is_array($redactedToolCallsRaw)
+            ? self::clampStrings($redactedToolCallsRaw, $sizeGuard, $maxOutputBytes)
             : [];
 
         return (new ModelTurnResponse(
             content: $redactedContent,
             toolCalls: $redactedToolCalls,
-            stopReason: $response->stopReason,
+            stopReason: (string) $redactor->redact($response->stopReason),
             usage: $response->usage,
-            model: $response->model,
+            model: $response->model !== null ? (string) $redactor->redact($response->model) : null,
         ))->toArray();
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $payload
+     * @return array<mixed, mixed>
+     */
+    private static function clampStrings(array $payload, PayloadSizeGuard $sizeGuard, ?int $maxOutputBytes): array
+    {
+        $clamped = [];
+
+        foreach ($payload as $key => $value) {
+            if (is_string($value)) {
+                $clamped[$key] = $sizeGuard->clampOutput($value, $maxOutputBytes);
+            } elseif (is_array($value)) {
+                $clamped[$key] = self::clampStrings($value, $sizeGuard, $maxOutputBytes);
+            } else {
+                $clamped[$key] = $value;
+            }
+        }
+
+        return $clamped;
     }
 }

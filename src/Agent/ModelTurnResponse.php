@@ -45,38 +45,58 @@ final class ModelTurnResponse
      */
     public static function fromArray(array $data): self
     {
+        return new self(
+            content: (string) ($data['content'] ?? ''),
+            toolCalls: self::normalizeToolCalls($data['tool_calls'] ?? null),
+            stopReason: (string) ($data['stop_reason'] ?? 'stop'),
+            usage: self::normalizeUsage($data['usage'] ?? null),
+            model: is_string($data['model'] ?? null) && $data['model'] !== '' ? $data['model'] : null,
+        );
+    }
+
+    /**
+     * @return list<array{id: string, name: string, arguments: array<string, mixed>}>
+     */
+    private static function normalizeToolCalls(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+
         $toolCalls = [];
 
-        if (is_array($data['tool_calls'] ?? null)) {
-            foreach ($data['tool_calls'] as $call) {
-                if (! is_array($call)) {
-                    continue;
-                }
-
-                $toolCalls[] = [
-                    'id' => (string) ($call['id'] ?? ''),
-                    'name' => (string) ($call['name'] ?? ''),
-                    'arguments' => is_array($call['arguments'] ?? null) ? $call['arguments'] : [],
-                ];
+        foreach ($raw as $call) {
+            if (! is_array($call)) {
+                continue;
             }
+
+            $toolCalls[] = [
+                'id' => (string) ($call['id'] ?? ''),
+                'name' => (string) ($call['name'] ?? ''),
+                'arguments' => is_array($call['arguments'] ?? null) ? $call['arguments'] : [],
+            ];
+        }
+
+        return $toolCalls;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private static function normalizeUsage(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
         }
 
         $usage = [];
 
-        if (is_array($data['usage'] ?? null)) {
-            foreach ($data['usage'] as $key => $value) {
-                if (is_string($key) && is_numeric($value)) {
-                    $usage[$key] = (int) $value;
-                }
+        foreach ($raw as $key => $value) {
+            if (is_string($key) && is_numeric($value)) {
+                $usage[$key] = (int) $value;
             }
         }
 
-        return new self(
-            content: (string) ($data['content'] ?? ''),
-            toolCalls: $toolCalls,
-            stopReason: (string) ($data['stop_reason'] ?? 'stop'),
-            usage: $usage,
-            model: is_string($data['model'] ?? null) && $data['model'] !== '' ? $data['model'] : null,
-        );
+        return $usage;
     }
 }

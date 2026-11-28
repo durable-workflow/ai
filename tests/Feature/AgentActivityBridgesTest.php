@@ -13,9 +13,11 @@ use DurableWorkflow\AI\Agent\McpConnectionPool;
 use DurableWorkflow\AI\Agent\ModelTurnRequest;
 use DurableWorkflow\AI\Agent\ModelTurnResponse;
 use DurableWorkflow\AI\Contracts\V1\McpTransport;
+use DurableWorkflow\AI\Exceptions\AgentExecutionException;
 use DurableWorkflow\AI\Laravel\ModelManager;
 use DurableWorkflow\AI\Tests\TestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use RuntimeException;
 use Workflow\Exceptions\NonRetryableException;
 use Workflow\V2\Activity;
 use Workflow\V2\Workflow;
@@ -151,6 +153,59 @@ final class AgentActivityBridgesTest extends TestCase
         $this->assertTrue($workflow->completed());
         $this->assertSame(2, $turns);
         $this->assertSame('Result is 12', $output);
+    }
+
+    public function test_call_mcp_tool_activity_redacts_errors_even_when_transport_close_throws(): void
+    {
+        app(McpConnectionPool::class)->register('flaky', static fn (): McpTransport => new class implements McpTransport
+        {
+            public function callTool(string $toolName, array $arguments = []): array
+            {
+                throw new RuntimeException('upstream failed with Bearer secret.token.value');
+            }
+
+            public function isAlive(): bool
+            {
+                return true;
+            }
+
+            public function close(): void
+            {
+                throw new RuntimeException('close also failed');
+            }
+        });
+
+        try {
+            (new CallMcpToolActivity)->handle('flaky', 'run');
+            $this->fail('Expected AgentExecutionException.');
+        } catch (AgentExecutionException $exception) {
+            $this->assertStringContainsString('[REDACTED]', $exception->getMessage());
+            $this->assertStringNotContainsString('secret.token.value', $exception->getMessage());
+        }
+    }
+
+    public function test_call_model_activity_clamps_tool_call_arguments_and_preserves_non_retryable_errors(): void
+    {
+        app(ModelManager::class)->extend('clamp-llm', static fn (): CallableModelDriver => new CallableModelDriver(
+            'clamp-llm',
+            static fn (): ModelTurnResponse => new ModelTurnResponse(
+                content: 'ok',
+                toolCalls: [[
+                    'id' => 'tc-1',
+                    'name' => 'write',
+                    'arguments' => ['contents' => str_repeat('Z', 100)],
+                ]],
+            ),
+        ));
+
+        $result = (new CallModelActivity)->handle(
+            (new ModelTurnRequest(messages: [['role' => 'user', 'content' => 'write']]))->toArray(),
+            'clamp-llm',
+            maxOutputBytes: 40,
+        );
+
+        $this->assertSame(40, strlen($result['tool_calls'][0]['arguments']['contents']));
+        $this->assertStringEndsWith('...[TRUNCATED]...', $result['tool_calls'][0]['arguments']['contents']);
     }
 }
 

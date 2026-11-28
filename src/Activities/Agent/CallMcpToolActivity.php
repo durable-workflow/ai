@@ -6,12 +6,12 @@ namespace DurableWorkflow\AI\Activities\Agent;
 
 use DurableWorkflow\AI\Agent\McpConnectionPool;
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
-use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
+use DurableWorkflow\AI\Exceptions\AgentExecutionException;
 use DurableWorkflow\AI\Security\PayloadSizeGuard;
 use InvalidArgumentException;
-use RuntimeException;
 use Throwable;
 use Workflow\Exceptions\NonRetryableException;
+use Workflow\Exceptions\NonRetryableExceptionContract;
 use Workflow\V2\Activity;
 
 /**
@@ -34,7 +34,6 @@ final class CallMcpToolActivity extends Activity
     ): array {
         $redactor = app(PayloadRedactor::class);
         $sizeGuard = app(PayloadSizeGuard::class);
-        $pool = app(McpConnectionPool::class);
 
         try {
             if (trim($toolName) === '') {
@@ -42,9 +41,12 @@ final class CallMcpToolActivity extends Activity
             }
 
             $sizeGuard->maxOutputBytes($maxOutputBytes);
+            $pool = app(McpConnectionPool::class);
             $transport = $pool->acquire($server);
-        } catch (SandboxConfigurationException|InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             throw new NonRetryableException($exception->getMessage(), previous: $exception);
+        } catch (Throwable $exception) {
+            throw self::wrapException($exception, $redactor, $sizeGuard, $maxOutputBytes);
         }
 
         try {
@@ -52,10 +54,7 @@ final class CallMcpToolActivity extends Activity
         } catch (Throwable $exception) {
             $pool->close($server);
 
-            throw new RuntimeException(
-                $sizeGuard->clampOutput((string) $redactor->redact($exception->getMessage()), $maxOutputBytes),
-                $exception->getCode(),
-            );
+            throw self::wrapException($exception, $redactor, $sizeGuard, $maxOutputBytes);
         }
 
         $redacted = $redactor->redact($rawResult);
@@ -63,6 +62,25 @@ final class CallMcpToolActivity extends Activity
         return is_array($redacted)
             ? self::clampStrings($redacted, $sizeGuard, $maxOutputBytes)
             : ['result' => $sizeGuard->clampOutput((string) $redacted, $maxOutputBytes)];
+    }
+
+    private static function wrapException(
+        Throwable $exception,
+        PayloadRedactor $redactor,
+        PayloadSizeGuard $sizeGuard,
+        ?int $maxOutputBytes,
+    ): Throwable {
+        $message = $sizeGuard->clampOutput(
+            (string) $redactor->redact($exception->getMessage()),
+            $maxOutputBytes,
+        );
+        $code = is_int($exception->getCode()) ? $exception->getCode() : 0;
+
+        if ($exception instanceof NonRetryableExceptionContract) {
+            return new NonRetryableException($message, $code);
+        }
+
+        return new AgentExecutionException($message, $code);
     }
 
     /**
