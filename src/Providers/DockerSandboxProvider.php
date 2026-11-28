@@ -10,7 +10,6 @@ use DurableWorkflow\AI\Contracts\V1\ProviderCapabilities;
 use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Contracts\V1\SnapshotReconcilingSandboxProvider;
 use DurableWorkflow\AI\Exceptions\PermanentSandboxProvisionException;
-use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
 use DurableWorkflow\AI\Exceptions\SandboxGoneException;
 use DurableWorkflow\AI\Exceptions\SandboxPatchException;
 use DurableWorkflow\AI\Exceptions\SandboxProvisionException;
@@ -30,6 +29,10 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 {
     private const MAXIMUM_LEASE_SECONDS = 3600;
 
+    private readonly DockerSandboxConfig $config;
+
+    private readonly DockerLeaseStore $leases;
+
     /** @var Closure(list<string>, ?string, int): array{exit_code: int, stdout: string, stderr: string} */
     private readonly Closure $runner;
 
@@ -37,17 +40,11 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
      * @param  (callable(list<string>, ?string, int): array{exit_code: int, stdout: string, stderr: string})|null  $runner
      */
     public function __construct(
-        private readonly string $dockerBinary = 'docker',
-        private readonly string $defaultImage = 'alpine:3.20',
-        private readonly string $workdir = '/workspace',
-        private readonly string $cpus = '1',
-        private readonly string $memory = '512m',
-        private readonly int $pidsLimit = 128,
-        private readonly string $network = 'none',
-        private readonly string $leaseRoot = '',
-        private readonly int $commandTimeoutSeconds = 60,
+        ?DockerSandboxConfig $config = null,
         ?callable $runner = null,
     ) {
+        $this->config = $config ?? new DockerSandboxConfig;
+        $this->leases = new DockerLeaseStore($this->config->resolvedLeaseRoot());
         $this->runner = $runner !== null
             ? Closure::fromCallable($runner)
             : static function (array $command, ?string $input, int $timeoutSeconds): array {
@@ -60,10 +57,6 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
                     'stderr' => $process->getErrorOutput(),
                 ];
             };
-
-        if ($this->resolvedLeaseRoot() !== '') {
-            $this->ensureDir($this->resolvedLeaseRoot());
-        }
     }
 
     public function name(): string
@@ -88,38 +81,42 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 
     public function provision(array $options = []): SandboxHandle
     {
-        $this->reconcileExpiredLeases();
+        $this->leases->reconcileExpired(function (string $sandboxId): bool {
+            $rm = $this->runDocker([$this->config->dockerBinary, 'rm', '-f', $sandboxId]);
+
+            return $rm['exit_code'] === 0 || self::isMissingContainerStderr($rm['stderr']);
+        });
 
         $image = is_string($options['image'] ?? null) && trim($options['image']) !== ''
             ? trim($options['image'])
-            : trim($this->defaultImage);
+            : trim($this->config->defaultImage);
 
-        if ($image === '') {
+        if ($image === '' || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:\/@-]+$/', $image) !== 1) {
             throw new PermanentSandboxProvisionException(
-                'Docker sandbox provider requires a non-empty container image.',
+                'Docker sandbox provider requires a valid container image reference.',
             );
         }
 
         $containerName = 'dwai-'.bin2hex(random_bytes(8));
         $workdir = is_string($options['workdir'] ?? null) && trim($options['workdir']) !== ''
             ? trim($options['workdir'])
-            : $this->workdir;
+            : $this->config->workdir;
 
         $command = [
-            $this->dockerBinary,
+            $this->config->dockerBinary,
             'run',
             '-d',
             '--init',
             '--name',
             $containerName,
             '--cpus',
-            $this->cpus,
+            $this->config->cpus,
             '--memory',
-            $this->memory,
+            $this->config->memory,
             '--pids-limit',
-            (string) max(16, $this->pidsLimit),
+            (string) max(16, $this->config->pidsLimit),
             '--network',
-            $this->network,
+            $this->config->network,
             '--workdir',
             $workdir,
             '--label',
@@ -129,7 +126,7 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
             $image,
             'sh',
             '-lc',
-            'mkdir -p "$1" && exec sleep 86400',
+            'mkdir -p -- "$1" && exec tail -f /dev/null',
             '_',
             $workdir,
         ];
@@ -154,7 +151,7 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 
     public function execute(SandboxHandle $handle, SandboxToolCall $call): SandboxToolResult
     {
-        $this->assertValidContainerId($handle->id);
+        self::assertValidIdentifier($handle->id, '/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', 'sandbox');
 
         return match ($call->type) {
             'shell' => $this->runShell($handle, $call),
@@ -182,37 +179,32 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
     public function snapshot(SandboxHandle $handle): string
     {
         $this->capabilities()->require(SandboxCapability::Snapshot, $this->name());
-        $this->assertValidContainerId($handle->id);
-        $tag = 'dwai-snap-'.bin2hex(random_bytes(8)).':latest';
+        self::assertValidIdentifier($handle->id, '/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', 'sandbox');
 
-        return $this->commitContainer($handle->id, $tag);
+        return $this->commitContainer($handle->id, 'dwai-snap-'.bin2hex(random_bytes(8)).':latest');
     }
 
     public function snapshotForOperation(SandboxHandle $handle, string $operationId): string
     {
         $this->capabilities()->require(SandboxCapability::Snapshot, $this->name());
-        $this->assertValidContainerId($handle->id);
+        self::assertValidIdentifier($handle->id, '/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', 'sandbox');
 
         if ($operationId === '') {
             throw new InvalidArgumentException('Snapshot operation id must not be empty.');
         }
 
         $tag = 'dwai-snap-'.substr(hash('sha256', $operationId), 0, 32).':latest';
-        $inspect = $this->runDocker([$this->dockerBinary, 'image', 'inspect', $tag]);
+        $inspect = $this->runDocker([$this->config->dockerBinary, 'image', 'inspect', $tag]);
 
-        if ($inspect['exit_code'] === 0) {
-            return $tag;
-        }
-
-        return $this->commitContainer($handle->id, $tag);
+        return $inspect['exit_code'] === 0 ? $tag : $this->commitContainer($handle->id, $tag);
     }
 
     public function restore(string $snapshotId): SandboxHandle
     {
         $this->capabilities()->require(SandboxCapability::Restore, $this->name());
-        $this->assertValidSnapshotTag($snapshotId);
+        self::assertValidIdentifier($snapshotId, '/^[A-Za-z0-9][A-Za-z0-9_.:\/@-]+$/', 'snapshot');
 
-        $inspect = $this->runDocker([$this->dockerBinary, 'image', 'inspect', $snapshotId]);
+        $inspect = $this->runDocker([$this->config->dockerBinary, 'image', 'inspect', $snapshotId]);
 
         if ($inspect['exit_code'] !== 0) {
             throw new SandboxProvisionException("Docker snapshot image [{$snapshotId}] was not found.");
@@ -224,11 +216,11 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
     public function deleteSnapshot(string $snapshotId): void
     {
         $this->capabilities()->require(SandboxCapability::SnapshotDeletion, $this->name());
-        $this->assertValidSnapshotTag($snapshotId);
+        self::assertValidIdentifier($snapshotId, '/^[A-Za-z0-9][A-Za-z0-9_.:\/@-]+$/', 'snapshot');
 
-        $result = $this->runDocker([$this->dockerBinary, 'image', 'rm', '-f', $snapshotId]);
+        $result = $this->runDocker([$this->config->dockerBinary, 'image', 'rm', '-f', $snapshotId]);
 
-        if ($result['exit_code'] !== 0 && ! self::isMissingDockerResource($result['stderr'])) {
+        if ($result['exit_code'] !== 0 && ! str_contains(strtolower($result['stderr']), 'no such image')) {
             throw new SandboxProvisionException(
                 "Docker snapshot delete failed for [{$snapshotId}]: ".trim($result['stderr']),
             );
@@ -238,62 +230,53 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
     public function renewLease(SandboxHandle $handle, int $ttlSeconds): SandboxHandle
     {
         $this->capabilities()->require(SandboxCapability::LeaseReconciliation, $this->name());
-        $this->assertValidContainerId($handle->id);
+        self::assertValidIdentifier($handle->id, '/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', 'sandbox');
 
-        $inspect = $this->runDocker([$this->dockerBinary, 'inspect', '-f', '{{.State.Running}}', $handle->id]);
-
-        if ($inspect['exit_code'] !== 0 || trim($inspect['stdout']) !== 'true') {
+        if (! $this->isContainerRunning($handle->id)) {
             throw new SandboxGoneException("Docker sandbox [{$handle->id}] is not running.");
         }
 
-        $ttlSeconds = max(1, min($ttlSeconds, self::MAXIMUM_LEASE_SECONDS));
-        $payload = json_encode([
-            'sandbox_id' => $handle->id,
-            'expires_at' => time() + $ttlSeconds,
-        ], JSON_THROW_ON_ERROR);
-
-        if (file_put_contents($this->leasePath($handle->id), $payload, LOCK_EX) === false) {
-            throw new SandboxConfigurationException("Failed to record Docker lease for [{$handle->id}].");
-        }
+        $this->leases->record($handle->id, min($ttlSeconds, self::MAXIMUM_LEASE_SECONDS));
 
         return $handle;
     }
 
     public function destroy(SandboxHandle $handle): void
     {
-        $this->assertValidContainerId($handle->id);
+        self::assertValidIdentifier($handle->id, '/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', 'sandbox');
 
-        $result = $this->runDocker([$this->dockerBinary, 'rm', '-f', $handle->id]);
+        $result = $this->runDocker([$this->config->dockerBinary, 'rm', '-f', $handle->id]);
 
-        if ($result['exit_code'] !== 0 && ! self::isMissingDockerResource($result['stderr'])) {
+        if ($result['exit_code'] !== 0 && ! self::isMissingContainerStderr($result['stderr'])) {
             throw new SandboxProvisionException(
                 "Docker destroy failed for [{$handle->id}]: ".trim($result['stderr']),
             );
         }
 
-        @unlink($this->leasePath($handle->id));
+        $this->leases->delete($handle->id);
     }
 
     private function runShell(SandboxHandle $handle, SandboxToolCall $call): SandboxToolResult
     {
         $command = $call->args['command'] ?? null;
 
-        if (! is_string($command) || $command === '') {
-            return new SandboxToolResult(1, stderr: 'shell tool requires a command argument');
+        if (! is_string($command) || $command === '' || str_contains($command, "\0")) {
+            return new SandboxToolResult(1, stderr: 'shell tool requires a valid command argument');
         }
 
-        $env = $this->extractShellEnvironment($call->args['env'] ?? null);
-
-        if ($env === false) {
-            return new SandboxToolResult(1, stderr: 'shell tool env argument must be a string map');
-        }
-
+        $env = self::extractShellEnvironment($call->args['env'] ?? null);
         $workdir = is_string($call->args['cwd'] ?? null) && $call->args['cwd'] !== ''
             ? $call->args['cwd']
-            : $this->handleWorkdir($handle);
-        $timeout = max(1, (int) ($call->args['timeout'] ?? $this->commandTimeoutSeconds));
+            : (is_string($handle->metadata['workdir'] ?? null) && $handle->metadata['workdir'] !== ''
+                ? $handle->metadata['workdir']
+                : $this->config->workdir);
 
-        $dockerCommand = [$this->dockerBinary, 'exec', '-w', $workdir];
+        if ($env === false || str_contains($workdir, "\0")) {
+            return new SandboxToolResult(1, stderr: 'shell tool env/cwd arguments are invalid');
+        }
+
+        $timeout = max(1, (int) ($call->args['timeout'] ?? $this->config->commandTimeoutSeconds));
+        $dockerCommand = [$this->config->dockerBinary, 'exec', '-w', $workdir];
 
         foreach ($env as $key => $value) {
             $dockerCommand[] = '-e';
@@ -306,7 +289,7 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
         $dockerCommand[] = $command;
 
         $result = $this->runDocker($dockerCommand, null, $timeout);
-        $this->throwIfContainerGone($handle->id, $result);
+        $this->verifyContainerIfFailed($handle->id, $result);
 
         return new SandboxToolResult($result['exit_code'], $result['stdout'], $result['stderr']);
     }
@@ -319,17 +302,12 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
             return new SandboxToolResult(1, stderr: 'read_file requires a valid path argument');
         }
 
-        $result = $this->runDocker([
-            $this->dockerBinary,
-            'exec',
-            '-w',
-            $this->handleWorkdir($handle),
-            $handle->id,
-            'cat',
-            '--',
-            $path,
-        ]);
-        $this->throwIfContainerGone($handle->id, $result);
+        $workdir = is_string($handle->metadata['workdir'] ?? null) && $handle->metadata['workdir'] !== ''
+            ? $handle->metadata['workdir']
+            : $this->config->workdir;
+
+        $result = $this->runDocker([$this->config->dockerBinary, 'exec', '-w', $workdir, $handle->id, 'cat', '--', $path]);
+        $this->verifyContainerIfFailed($handle->id, $result);
 
         return new SandboxToolResult($result['exit_code'], $result['stdout'], $result['stderr']);
     }
@@ -343,20 +321,24 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
         }
 
         $contents = (string) ($call->args['contents'] ?? '');
+        $workdir = is_string($handle->metadata['workdir'] ?? null) && $handle->metadata['workdir'] !== ''
+            ? $handle->metadata['workdir']
+            : $this->config->workdir;
+
         $result = $this->runDocker([
-            $this->dockerBinary,
+            $this->config->dockerBinary,
             'exec',
             '-i',
             '-w',
-            $this->handleWorkdir($handle),
+            $workdir,
             $handle->id,
             'sh',
             '-lc',
-            'mkdir -p "$(dirname "$1")" && cat > "$1"',
+            'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"',
             '_',
             $path,
         ], $contents);
-        $this->throwIfContainerGone($handle->id, $result);
+        $this->verifyContainerIfFailed($handle->id, $result);
 
         return $result['exit_code'] === 0
             ? new SandboxToolResult(0, 'wrote '.$path.' '.strlen($contents).' bytes')
@@ -396,8 +378,8 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 
     private function commitContainer(string $containerId, string $tag): string
     {
-        $result = $this->runDocker([$this->dockerBinary, 'commit', $containerId, $tag]);
-        $this->throwIfContainerGone($containerId, $result);
+        $result = $this->runDocker([$this->config->dockerBinary, 'commit', $containerId, $tag]);
+        $this->verifyContainerIfFailed($containerId, $result);
 
         if ($result['exit_code'] !== 0) {
             throw new SandboxProvisionException(
@@ -408,66 +390,53 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
         return $tag;
     }
 
-    private function reconcileExpiredLeases(): void
-    {
-        $leaseRoot = $this->resolvedLeaseRoot();
-
-        if ($leaseRoot === '' || ! is_dir($leaseRoot)) {
-            return;
-        }
-
-        $now = time();
-
-        foreach (glob($leaseRoot.DIRECTORY_SEPARATOR.'*.json') ?: [] as $leaseFile) {
-            $payload = json_decode((string) file_get_contents($leaseFile), true);
-            $sandboxId = is_array($payload) ? ($payload['sandbox_id'] ?? null) : null;
-            $expiresAt = is_array($payload) ? ($payload['expires_at'] ?? null) : null;
-
-            if (! is_string($sandboxId) || ! is_int($expiresAt) || $expiresAt > $now) {
-                continue;
-            }
-
-            if (preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', $sandboxId) === 1) {
-                $this->runDocker([$this->dockerBinary, 'rm', '-f', $sandboxId]);
-            }
-
-            @unlink($leaseFile);
-        }
-    }
-
     /**
      * @param  list<string>  $command
      * @return array{exit_code: int, stdout: string, stderr: string}
      */
     private function runDocker(array $command, ?string $input = null, ?int $timeoutSeconds = null): array
     {
-        return ($this->runner)($command, $input, $timeoutSeconds ?? $this->commandTimeoutSeconds);
+        return ($this->runner)($command, $input, $timeoutSeconds ?? $this->config->commandTimeoutSeconds);
+    }
+
+    private function isContainerRunning(string $containerId): bool
+    {
+        $inspect = $this->runDocker([$this->config->dockerBinary, 'inspect', '-f', '{{.State.Running}}', $containerId]);
+
+        return $inspect['exit_code'] === 0 && trim($inspect['stdout']) === 'true';
     }
 
     /**
+     * Confirm container liveness before classifying a non-zero exec/commit as
+     * SandboxGoneException so in-container stderr cannot cause false positives.
+     *
      * @param  array{exit_code: int, stdout: string, stderr: string}  $result
      */
-    private function throwIfContainerGone(string $containerId, array $result): void
+    private function verifyContainerIfFailed(string $containerId, array $result): void
     {
-        if ($result['exit_code'] !== 0 && self::isMissingDockerResource($result['stderr'])) {
+        if ($result['exit_code'] === 0) {
+            return;
+        }
+
+        if (($result['exit_code'] === 125 || self::isMissingContainerStderr($result['stderr']))
+            && ! $this->isContainerRunning($containerId)) {
             throw new SandboxGoneException("Docker sandbox [{$containerId}] is gone.");
         }
     }
 
-    private static function isMissingDockerResource(string $stderr): bool
+    private static function isMissingContainerStderr(string $stderr): bool
     {
         $lower = strtolower($stderr);
 
         return str_contains($lower, 'no such container')
             || str_contains($lower, 'is not running')
-            || str_contains($lower, 'no such image')
             || str_contains($lower, 'no such object');
     }
 
     /**
      * @return array<string, string>|false
      */
-    private function extractShellEnvironment(mixed $environment): array|false
+    private static function extractShellEnvironment(mixed $environment): array|false
     {
         if ($environment === null) {
             return [];
@@ -477,7 +446,7 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 
         if (is_array($environment)) {
             foreach ($environment as $key => $value) {
-                if (! is_string($key) || $key === '' || str_contains($key, '=') || str_contains($key, "\0") || ! is_string($value)) {
+                if (! is_string($key) || $key === '' || str_contains($key, '=') || str_contains($key, "\0") || ! is_string($value) || str_contains($value, "\0")) {
                     return false;
                 }
 
@@ -488,43 +457,10 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
         return $validated;
     }
 
-    private function handleWorkdir(SandboxHandle $handle): string
+    private static function assertValidIdentifier(string $value, string $pattern, string $kind): void
     {
-        $workdir = $handle->metadata['workdir'] ?? null;
-
-        return is_string($workdir) && $workdir !== '' ? $workdir : $this->workdir;
-    }
-
-    private function assertValidContainerId(string $id): void
-    {
-        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]+$/', $id) !== 1) {
-            throw new InvalidArgumentException("Invalid Docker sandbox identifier [{$id}].");
-        }
-    }
-
-    private function assertValidSnapshotTag(string $tag): void
-    {
-        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:\/-]+$/', $tag) !== 1) {
-            throw new InvalidArgumentException("Invalid Docker snapshot identifier [{$tag}].");
-        }
-    }
-
-    private function resolvedLeaseRoot(): string
-    {
-        return $this->leaseRoot !== ''
-            ? $this->leaseRoot
-            : sys_get_temp_dir().'/durable-workflow-ai-docker-leases';
-    }
-
-    private function leasePath(string $id): string
-    {
-        return $this->resolvedLeaseRoot().DIRECTORY_SEPARATOR.$id.'.json';
-    }
-
-    private function ensureDir(string $directory): void
-    {
-        if (! is_dir($directory) && ! @mkdir($directory, 0o755, true) && ! is_dir($directory)) {
-            throw new SandboxConfigurationException("Failed to create Docker lease directory: {$directory}");
+        if (preg_match($pattern, $value) !== 1) {
+            throw new InvalidArgumentException("Invalid Docker {$kind} identifier [{$value}].");
         }
     }
 }

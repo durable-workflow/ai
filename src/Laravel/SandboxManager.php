@@ -8,6 +8,7 @@ use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Contracts\V1\SandboxProvider;
 use DurableWorkflow\AI\Contracts\V1\SnapshotDeletingSandboxProvider;
 use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
+use DurableWorkflow\AI\Providers\DockerSandboxConfig;
 use DurableWorkflow\AI\Providers\DockerSandboxProvider;
 use DurableWorkflow\AI\Providers\E2bSandboxProvider;
 use DurableWorkflow\AI\Providers\LocalSubprocessSandboxProvider;
@@ -146,15 +147,7 @@ final class SandboxManager
         );
 
         $this->factories['docker'] = static fn (Container $container, array $config): SandboxProvider => new DockerSandboxProvider(
-            dockerBinary: (string) ($config['binary'] ?? 'docker'),
-            defaultImage: (string) ($config['image'] ?? 'alpine:3.20'),
-            workdir: (string) ($config['workdir'] ?? '/workspace'),
-            cpus: (string) ($config['cpus'] ?? '1'),
-            memory: (string) ($config['memory'] ?? '512m'),
-            pidsLimit: (int) ($config['pids_limit'] ?? 128),
-            network: (string) ($config['network'] ?? 'none'),
-            leaseRoot: (string) ($config['lease_root'] ?? ''),
-            commandTimeoutSeconds: (int) ($config['timeout_seconds'] ?? 60),
+            config: DockerSandboxConfig::fromArray($config),
         );
     }
 }

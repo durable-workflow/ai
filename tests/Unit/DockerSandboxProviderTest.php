@@ -9,6 +9,7 @@ use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Exceptions\PermanentSandboxProvisionException;
 use DurableWorkflow\AI\Exceptions\SandboxGoneException;
 use DurableWorkflow\AI\Exceptions\UnsupportedSandboxCapabilityException;
+use DurableWorkflow\AI\Providers\DockerSandboxConfig;
 use DurableWorkflow\AI\Providers\DockerSandboxProvider;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
@@ -40,12 +41,14 @@ final class DockerSandboxProviderTest extends TestCase
     {
         $commands = [];
         $provider = new DockerSandboxProvider(
-            defaultImage: 'alpine:3.20',
-            cpus: '2',
-            memory: '1g',
-            pidsLimit: 256,
-            network: 'none',
-            leaseRoot: $this->leaseRoot,
+            config: new DockerSandboxConfig(
+                defaultImage: 'alpine:3.20',
+                cpus: '2',
+                memory: '1g',
+                pidsLimit: 256,
+                network: 'none',
+                leaseRoot: $this->leaseRoot,
+            ),
             runner: static function (array $command) use (&$commands): array {
                 $commands[] = $command;
 
@@ -80,16 +83,22 @@ final class DockerSandboxProviderTest extends TestCase
         $provider->suspend($handle);
     }
 
-    public function test_provision_rejects_empty_image_as_permanent_error(): void
+    public function test_provision_rejects_empty_or_flag_injected_image_as_permanent_error(): void
     {
         $provider = new DockerSandboxProvider(
-            defaultImage: '',
-            leaseRoot: $this->leaseRoot,
+            config: new DockerSandboxConfig(defaultImage: '', leaseRoot: $this->leaseRoot),
             runner: static fn (): array => ['exit_code' => 0, 'stdout' => '', 'stderr' => ''],
         );
 
+        try {
+            $provider->provision();
+            $this->fail('Expected PermanentSandboxProvisionException for empty image.');
+        } catch (PermanentSandboxProvisionException) {
+            $this->addToAssertionCount(1);
+        }
+
         $this->expectException(PermanentSandboxProvisionException::class);
-        $provider->provision();
+        $provider->provision(['image' => '--privileged']);
     }
 
     public function test_shell_file_patch_snapshot_reconciliation_and_idempotent_destroy(): void
@@ -99,7 +108,7 @@ final class DockerSandboxProviderTest extends TestCase
         $fileContent = "hello\nworld\n";
 
         $provider = new DockerSandboxProvider(
-            leaseRoot: $this->leaseRoot,
+            config: new DockerSandboxConfig(leaseRoot: $this->leaseRoot),
             runner: static function (array $command, ?string $input) use (&$commands, &$committed, &$fileContent): array {
                 $commands[] = [$command, $input];
 
@@ -173,6 +182,28 @@ final class DockerSandboxProviderTest extends TestCase
         $this->assertNotEmpty($commands);
     }
 
+    public function test_in_container_stderr_does_not_false_positive_sandbox_gone_when_container_is_running(): void
+    {
+        $provider = new DockerSandboxProvider(
+            config: new DockerSandboxConfig(leaseRoot: $this->leaseRoot),
+            runner: static function (array $command): array {
+                if (($command[1] ?? '') === 'inspect') {
+                    return ['exit_code' => 0, 'stdout' => "true\n", 'stderr' => ''];
+                }
+
+                return ['exit_code' => 1, 'stdout' => '', 'stderr' => 'nginx service is not running'];
+            },
+        );
+
+        $result = $provider->execute(
+            new SandboxHandle('dwai-healthy', 'docker'),
+            new SandboxToolCall('op-svc', 'shell', ['command' => 'service nginx status']),
+        );
+
+        $this->assertSame(1, $result->exitCode);
+        $this->assertSame('nginx service is not running', $result->stderr);
+    }
+
     public function test_missing_container_maps_to_sandbox_gone_and_expired_leases_are_reconciled(): void
     {
         mkdir($this->leaseRoot, 0o755, true);
@@ -183,12 +214,16 @@ final class DockerSandboxProviderTest extends TestCase
 
         $removed = [];
         $provider = new DockerSandboxProvider(
-            leaseRoot: $this->leaseRoot,
+            config: new DockerSandboxConfig(leaseRoot: $this->leaseRoot),
             runner: static function (array $command) use (&$removed): array {
                 if (($command[1] ?? '') === 'rm') {
                     $removed[] = $command[3] ?? '';
 
                     return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+                }
+
+                if (($command[1] ?? '') === 'inspect') {
+                    return ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: No such object: dwai-gone'];
                 }
 
                 if (($command[1] ?? '') === 'exec') {
