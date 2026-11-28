@@ -6,12 +6,15 @@ namespace DurableWorkflow\AI\Activities;
 
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
 use DurableWorkflow\AI\Exceptions\MissingSecretException;
+use DurableWorkflow\AI\Exceptions\SandboxGoneException;
 use DurableWorkflow\AI\Laravel\SandboxManager;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
 use DurableWorkflow\AI\SandboxToolResult;
 use DurableWorkflow\AI\Security\SecretInjector;
 use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
 use Workflow\Exceptions\NonRetryableException;
 use Workflow\V2\Activity;
 
@@ -48,8 +51,14 @@ final class DispatchToolCallActivity extends Activity
             args: $injected['args'],
         );
 
-        $result = $provider->execute($sandboxHandle, $resolvedCall);
         $redactor = app(PayloadRedactor::class);
+
+        try {
+            $result = $provider->execute($sandboxHandle, $resolvedCall);
+        } catch (Throwable $exception) {
+            throw self::redactException($exception, $redactor, $injected['secrets']);
+        }
+
         $redactedResult = new SandboxToolResult(
             exitCode: $result->exitCode,
             stdout: (string) $redactor->redact($result->stdout, $injected['secrets']),
@@ -57,5 +66,26 @@ final class DispatchToolCallActivity extends Activity
         );
 
         return $redactedResult->toArray();
+    }
+
+    /**
+     * @param  list<string>  $secrets
+     */
+    private static function redactException(
+        Throwable $exception,
+        PayloadRedactor $redactor,
+        array $secrets,
+    ): Throwable {
+        $redactedMessage = (string) $redactor->redact($exception->getMessage(), $secrets);
+
+        if ($exception instanceof SandboxGoneException) {
+            return new SandboxGoneException($redactedMessage, $exception->getCode());
+        }
+
+        if ($exception instanceof NonRetryableException) {
+            return new NonRetryableException($redactedMessage, $exception->getCode());
+        }
+
+        return new RuntimeException($redactedMessage, $exception->getCode());
     }
 }

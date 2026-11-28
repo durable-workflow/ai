@@ -17,12 +17,17 @@ final class SecretReference
 {
     public const MARKER_KEY = '__durable_ai_secret__';
 
-    public function __construct(
-        public readonly string $name,
-    ) {
-        if ($name === '' || trim($name) === '') {
+    public readonly string $name;
+
+    public function __construct(string $name)
+    {
+        $trimmed = trim($name);
+
+        if ($trimmed === '') {
             throw new InvalidArgumentException('Secret reference name must not be empty.');
         }
+
+        $this->name = $trimmed;
     }
 
     public static function named(string $name): self

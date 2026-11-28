@@ -35,6 +35,10 @@ final class SecretInjector
             $envSecrets = $args['env_secrets'];
             unset($args['env_secrets']);
 
+            if (array_key_exists('env', $args) && ! is_array($args['env'])) {
+                throw new InvalidArgumentException('Tool call env argument must be a map of environment variables.');
+            }
+
             $baseEnv = is_array($args['env'] ?? null) ? $args['env'] : [];
             [$args['env'], $mappedSecrets] = $this->resolveEnvSecretsMap($baseEnv, $envSecrets);
             $secrets = [...$secrets, ...$mappedSecrets];

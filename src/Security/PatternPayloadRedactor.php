@@ -112,12 +112,12 @@ final class PatternPayloadRedactor implements PayloadRedactor
             return $value;
         }
 
-        foreach ($secretValues as $secret) {
-            $value = str_replace($secret, $this->mask, $value);
+        if ($secretValues !== []) {
+            $value = strtr($value, array_fill_keys($secretValues, $this->mask));
         }
 
         foreach ($this->patterns as $pattern) {
-            $replaced = @preg_replace($pattern, $this->mask, $value);
+            $replaced = @preg_replace_callback($pattern, fn (): string => $this->mask, $value);
 
             if (is_string($replaced)) {
                 $value = $replaced;
@@ -129,7 +129,8 @@ final class PatternPayloadRedactor implements PayloadRedactor
 
     private function isSensitiveKey(string $key): bool
     {
-        $normalized = strtolower($key);
+        $snake = preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $key);
+        $normalized = strtolower(is_string($snake) ? $snake : $key);
 
         foreach ($this->sensitiveKeys as $sensitive) {
             if ($normalized === $sensitive) {

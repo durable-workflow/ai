@@ -5,15 +5,23 @@ declare(strict_types=1);
 namespace DurableWorkflow\AI\Tests\Feature;
 
 use DurableWorkflow\AI\Activities\DispatchToolCallActivity;
+use DurableWorkflow\AI\Activities\ProvisionSandboxActivity;
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
 use DurableWorkflow\AI\Contracts\V1\SecretResolver;
+use DurableWorkflow\AI\Exceptions\SandboxGoneException;
 use DurableWorkflow\AI\Laravel\SandboxManager;
+use DurableWorkflow\AI\SandboxHandle;
+use DurableWorkflow\AI\SandboxToolCall;
 use DurableWorkflow\AI\Security\RedactingWorkerInterceptor;
 use DurableWorkflow\AI\Security\SecretReference;
+use DurableWorkflow\AI\Tests\Fakes\StubSandboxProvider;
 use DurableWorkflow\AI\Tests\TestCase;
 use DurableWorkflow\AI\Workflows\SandboxAgentWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use RuntimeException;
+use stdClass;
 use Workflow\Exceptions\NonRetryableException;
+use Workflow\V2\Interceptors\ActivityInterceptorContext;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\WorkflowStub;
 
@@ -102,5 +110,88 @@ final class SecretInjectionWorkflowTest extends TestCase
         } finally {
             $provider->destroy($handle);
         }
+    }
+
+    public function test_provider_exceptions_are_redacted_while_preserving_sandbox_gone_classification(): void
+    {
+        $secretValue = 'ephemeral-provider-secret-55555';
+        config()->set('durable-workflow-ai.secrets.values.provider_secret', $secretValue);
+
+        $stub = new StubSandboxProvider(
+            providerName: 'throwing',
+            executeHandler: static function (SandboxHandle $handle, SandboxToolCall $call) use ($secretValue): never {
+                if ($call->args['command'] === 'gone') {
+                    throw new SandboxGoneException("sandbox gone while using {$secretValue}");
+                }
+
+                throw new RuntimeException("upstream error with {$secretValue}");
+            },
+        );
+        app(SandboxManager::class)->extend('throwing', static fn (): StubSandboxProvider => $stub);
+        $handle = $stub->provision();
+
+        $activity = new DispatchToolCallActivity;
+
+        try {
+            $activity->handle($handle->toArray(), [
+                'operation_id' => 'op-gone',
+                'type' => 'shell',
+                'args' => [
+                    'command' => 'gone',
+                    'env_secrets' => ['TOKEN' => 'provider_secret'],
+                ],
+            ]);
+            $this->fail('Expected SandboxGoneException.');
+        } catch (SandboxGoneException $exception) {
+            $this->assertStringNotContainsString($secretValue, $exception->getMessage());
+            $this->assertStringContainsString('[REDACTED]', $exception->getMessage());
+            $this->assertNull($exception->getPrevious());
+        }
+
+        try {
+            $activity->handle($handle->toArray(), [
+                'operation_id' => 'op-err',
+                'type' => 'shell',
+                'args' => [
+                    'command' => 'boom',
+                    'env_secrets' => ['TOKEN' => 'provider_secret'],
+                ],
+            ]);
+            $this->fail('Expected RuntimeException.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringNotContainsString($secretValue, $exception->getMessage());
+            $this->assertStringContainsString('[REDACTED]', $exception->getMessage());
+            $this->assertNull($exception->getPrevious());
+        }
+    }
+
+    public function test_redacting_worker_interceptor_excludes_lifecycle_handle_activities_by_default(): void
+    {
+        $interceptor = app(RedactingWorkerInterceptor::class);
+        $context = new ActivityInterceptorContext(
+            workerId: 'worker-1',
+            connection: null,
+            taskQueue: 'default',
+            namespace: 'default',
+            task: [],
+            activityType: ProvisionSandboxActivity::class,
+            activityClass: ProvisionSandboxActivity::class,
+            arguments: [],
+            attemptNumber: 1,
+            taskId: 'task-1',
+            activityExecutionId: 'exec-1',
+            activityAttemptId: 'attempt-1',
+            workflowId: 'wf-1',
+            runId: 'run-1',
+            local: false,
+            activity: new stdClass,
+        );
+
+        $handlePayload = ['id' => 'sbx-1', 'provider' => 'e2b', 'metadata' => ['token_ttl' => 900]];
+
+        $this->assertSame(
+            $handlePayload,
+            $interceptor->executeActivity($context, static fn (): array => $handlePayload),
+        );
     }
 }

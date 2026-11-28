@@ -109,7 +109,7 @@ final class SecretInjectionAndRedactionTest extends TestCase
         $redactor = new PatternPayloadRedactor(
             enabled: true,
             mask: '[REDACTED]',
-            sensitiveKeys: ['api_key', 'token', 'password'],
+            sensitiveKeys: ['api_key', 'token', 'password', 'secret'],
             patterns: ['/\bBearer\s+[A-Za-z0-9\-._~+\/]+=*/i'],
         );
 
@@ -126,22 +126,26 @@ final class SecretInjectionAndRedactionTest extends TestCase
                 'api_key' => 'plain-secret-key',
                 'nested' => [
                     'auth_token' => 'tok-123',
+                    'accessToken' => 'camel-tok-456',
+                    'clientSecret' => 'camel-sec-789',
                     'prompt_tokens' => 512,
-                    'completion_tokens' => 128,
+                    'completionTokens' => 128,
                     'note' => 'Header: Bearer abc.def.ghi and value=runtime-secret-xyz',
                     'count' => 42,
                 ],
                 'custom' => 'trace INTERNAL-999 ok',
             ],
-            ['runtime-secret-xyz'],
+            ['runtime-secret-xyz', 'REDACT'],
         );
 
         $this->assertSame([
             'api_key' => '[REDACTED]',
             'nested' => [
                 'auth_token' => '[REDACTED]',
+                'accessToken' => '[REDACTED]',
+                'clientSecret' => '[REDACTED]',
                 'prompt_tokens' => 512,
-                'completion_tokens' => 128,
+                'completionTokens' => 128,
                 'note' => 'Header: [REDACTED] and value=[REDACTED]',
                 'count' => 42,
             ],

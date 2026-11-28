@@ -273,18 +273,16 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             return [];
         }
 
-        if (! is_array($environment)) {
-            return false;
-        }
+        $validated = is_array($environment) ? [] : false;
 
-        $validated = [];
+        if (is_array($environment)) {
+            foreach ($environment as $key => $value) {
+                if (! is_string($key) || $key === '' || str_contains($key, '=') || str_contains($key, "\0") || ! is_string($value)) {
+                    return false;
+                }
 
-        foreach ($environment as $key => $value) {
-            if (! is_string($key) || ! is_string($value)) {
-                return false;
+                $validated[$key] = $value;
             }
-
-            $validated[$key] = $value;
         }
 
         return $validated;
