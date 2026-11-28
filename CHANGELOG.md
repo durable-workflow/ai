@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-rc.9
 
 - Add the container-isolated `DockerSandboxProvider` (`docker` driver) with
   explicit CPU, memory, PID, network, and `--init` resource caps, bounded lease
