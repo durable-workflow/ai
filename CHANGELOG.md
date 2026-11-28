@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add activity-boundary secret injection (`SecretReference`, `SecretResolver`,
+  `ConfigSecretResolver`, `SecretInjector`) and payload redaction hooks
+  (`PayloadRedactor`, `PatternPayloadRedactor`, `RedactingWorkerInterceptor`) so
+  sandbox credentials stay out of durable workflow history.
 - Publish the vendor-neutral `durable-execution` agent skill for recognizing,
   designing, and operating long-running fault-tolerant processes.
 - Add deterministic local loss injection outside tool dispatch so recovery

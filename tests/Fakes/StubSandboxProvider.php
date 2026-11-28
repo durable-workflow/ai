@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DurableWorkflow\AI\Tests\Fakes;
 
+use Closure;
 use DurableWorkflow\AI\Contracts\V1\DeliveryGuarantee;
 use DurableWorkflow\AI\Contracts\V1\ProviderCapabilities;
 use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
@@ -24,6 +25,9 @@ final class StubSandboxProvider implements SnapshotReconcilingSandboxProvider
     /** @var list<string> */
     public array $snapshotOperations = [];
 
+    /**
+     * @param  (Closure(SandboxHandle, SandboxToolCall): SandboxToolResult)|null  $executeHandler
+     */
     public function __construct(
         private readonly string $providerName = 'stub',
         private readonly ?ProviderCapabilities $providerCapabilities = null,
@@ -31,6 +35,7 @@ final class StubSandboxProvider implements SnapshotReconcilingSandboxProvider
         private readonly ?Throwable $renewLeaseFailure = null,
         private readonly ?Throwable $destroyFailure = null,
         private readonly ?string $handleProvider = null,
+        private readonly ?Closure $executeHandler = null,
     ) {}
 
     public function name(): string
@@ -64,6 +69,10 @@ final class StubSandboxProvider implements SnapshotReconcilingSandboxProvider
 
     public function execute(SandboxHandle $handle, SandboxToolCall $call): SandboxToolResult
     {
+        if ($this->executeHandler !== null) {
+            return ($this->executeHandler)($handle, $call);
+        }
+
         return new SandboxToolResult(0);
     }
 

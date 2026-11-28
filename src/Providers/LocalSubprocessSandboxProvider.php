@@ -242,7 +242,19 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             return new SandboxToolResult(exitCode: 1, stderr: 'shell tool requires a command argument');
         }
 
-        $process = Process::fromShellCommandline($command, $workspace, null, null, (float) $timeout);
+        $environment = $this->extractShellEnvironment($call->args['env'] ?? null);
+
+        if ($environment === false) {
+            return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
+        }
+
+        $process = Process::fromShellCommandline(
+            $command,
+            $workspace,
+            $environment !== [] ? $environment : null,
+            null,
+            (float) $timeout,
+        );
         $process->run();
 
         return new SandboxToolResult(
@@ -250,6 +262,30 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             stdout: $process->getOutput(),
             stderr: $process->getErrorOutput(),
         );
+    }
+
+    /**
+     * @return array<string, string>|false
+     */
+    private function extractShellEnvironment(mixed $environment): array|false
+    {
+        if ($environment === null) {
+            return [];
+        }
+
+        $validated = is_array($environment) ? [] : false;
+
+        if (is_array($environment)) {
+            foreach ($environment as $key => $value) {
+                if (! is_string($key) || $key === '' || str_contains($key, '=') || str_contains($key, "\0") || ! is_string($value)) {
+                    return false;
+                }
+
+                $validated[$key] = $value;
+            }
+        }
+
+        return $validated;
     }
 
     private function writeFile(string $workspace, SandboxToolCall $call): SandboxToolResult

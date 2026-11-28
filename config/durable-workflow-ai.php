@@ -30,4 +30,35 @@ return [
             'timeout_seconds' => (int) env('E2B_REQUEST_TIMEOUT_SECONDS', 300),
         ],
     ],
+
+    // Named secrets resolved at the Activity/Worker boundary so raw credentials
+    // never enter workflow history. Map opaque secret names to env/vault values.
+    'secrets' => [
+        'values' => [
+            // 'openai_api_key' => env('OPENAI_API_KEY'),
+        ],
+    ],
+
+    // Payload redaction applied to sandbox tool outputs and optional worker
+    // interceptors before values are persisted in workflow history.
+    'redaction' => [
+        'enabled' => (bool) env('DURABLE_AI_REDACTION_ENABLED', true),
+        'mask' => (string) env('DURABLE_AI_REDACTION_MASK', '[REDACTED]'),
+        'sensitive_keys' => [
+            'api_key',
+            'apikey',
+            'authorization',
+            'cookie',
+            'credential',
+            'password',
+            'private_key',
+            'secret',
+            'token',
+        ],
+        'patterns' => [
+            '/\bBearer\s+[A-Za-z0-9\-._~+\/]+=*/i',
+            '/\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b/',
+            '/\bgh[pousr]_[A-Za-z0-9]{20,}\b/',
+        ],
+    ],
 ];
