@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add reusable Human-in-the-Loop and lifecycle workflow concerns under
+  `Workflows\Concerns\*` (`HandlesApprovalGates` with `awaitApproval()`,
+  `ManagesIdleSandbox` with idle-timeout auto-snapshot/restore, and
+  `CompactsAgentHistory` with `continueAsNew` compaction helpers).
 - Add LLM and tool-call activity bridges (`CallModelActivity`, `ModelManager`,
   `ModelDriver`, `CallableModelDriver`), `ActivityTool` / `ActivityToolRegistry`
   for exposing any Durable Workflow Activity as an LLM tool, and
