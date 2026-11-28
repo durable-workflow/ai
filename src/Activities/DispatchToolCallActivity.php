@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace DurableWorkflow\AI\Activities;
 
+use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
+use DurableWorkflow\AI\Exceptions\MissingSecretException;
 use DurableWorkflow\AI\Laravel\SandboxManager;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
+use DurableWorkflow\AI\SandboxToolResult;
+use DurableWorkflow\AI\Security\SecretInjector;
+use Workflow\Exceptions\NonRetryableException;
 use Workflow\V2\Activity;
 
 final class DispatchToolCallActivity extends Activity
@@ -28,8 +33,28 @@ final class DispatchToolCallActivity extends Activity
             $manager->leaseTtlSeconds($provider),
         );
 
-        return $provider
-            ->execute($sandboxHandle, SandboxToolCall::fromArray($call))
-            ->toArray();
+        $toolCall = SandboxToolCall::fromArray($call);
+
+        try {
+            $injected = app(SecretInjector::class)->injectToolArgs($toolCall->args);
+        } catch (MissingSecretException $exception) {
+            throw new NonRetryableException($exception->getMessage(), previous: $exception);
+        }
+
+        $resolvedCall = new SandboxToolCall(
+            operationId: $toolCall->operationId,
+            type: $toolCall->type,
+            args: $injected['args'],
+        );
+
+        $result = $provider->execute($sandboxHandle, $resolvedCall);
+        $redactor = app(PayloadRedactor::class);
+        $redactedResult = new SandboxToolResult(
+            exitCode: $result->exitCode,
+            stdout: (string) $redactor->redact($result->stdout, $injected['secrets']),
+            stderr: (string) $redactor->redact($result->stderr, $injected['secrets']),
+        );
+
+        return $redactedResult->toArray();
     }
 }

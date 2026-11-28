@@ -242,7 +242,27 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             return new SandboxToolResult(exitCode: 1, stderr: 'shell tool requires a command argument');
         }
 
-        $process = Process::fromShellCommandline($command, $workspace, null, null, (float) $timeout);
+        $environment = $call->args['env'] ?? null;
+
+        if ($environment !== null) {
+            if (! is_array($environment)) {
+                return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
+            }
+
+            foreach ($environment as $key => $value) {
+                if (! is_string($key) || ! is_string($value)) {
+                    return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
+                }
+            }
+        }
+
+        $process = Process::fromShellCommandline(
+            $command,
+            $workspace,
+            is_array($environment) && $environment !== [] ? $environment : null,
+            null,
+            (float) $timeout,
+        );
         $process->run();
 
         return new SandboxToolResult(
