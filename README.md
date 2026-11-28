@@ -86,7 +86,8 @@ provider leases remain the final cleanup bound when deletion cannot complete.
 | Provider | Intended use | Snapshot recovery | Suspend and resume |
 | --- | --- | --- | --- |
 | `e2b` | Remote agent sandboxes | Yes | No |
-| `local` | Development and deterministic tests | Yes | Yes |
+| `docker` | Self-hosted container-isolated sandboxes | Yes | No |
+| `local` | Development and deterministic tests | Yes | No |
 | Custom | Any adapter implementing the versioned provider contract | Capability-dependent | Capability-dependent |
 
 The local provider runs subprocesses with the application worker's privileges.
