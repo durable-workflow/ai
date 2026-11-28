@@ -104,3 +104,9 @@ The local development provider records leases and reconciles expired workspaces
 when it next starts or provisions, and deletes snapshot archives explicitly.
 Those local directories are not paid remote resources and are not a security
 boundary.
+
+The Docker provider records a startup lease before requesting a container and
+refreshes it when Docker acknowledges the launch. An interrupted provision or
+restore remains eligible for cleanup. Expired containers are reconciled when
+the provider next provisions a sandbox using the same Docker daemon and lease
+directory.

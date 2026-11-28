@@ -25,8 +25,17 @@ final class DockerLeaseStore
             'expires_at' => time() + max(1, $ttlSeconds),
         ], JSON_THROW_ON_ERROR);
 
-        if (file_put_contents($this->leasePath($sandboxId), $payload, LOCK_EX) === false) {
-            throw new SandboxConfigurationException("Failed to record Docker lease for [{$sandboxId}].");
+        $path = $this->leasePath($sandboxId);
+        $pending = $path.'.'.bin2hex(random_bytes(8)).'.tmp';
+
+        try {
+            if (@file_put_contents($pending, $payload) !== strlen($payload) || ! @rename($pending, $path)) {
+                throw new SandboxConfigurationException("Failed to record Docker lease for [{$sandboxId}].");
+            }
+        } finally {
+            if (is_file($pending)) {
+                @unlink($pending);
+            }
         }
     }
 

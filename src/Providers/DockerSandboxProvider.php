@@ -27,6 +27,8 @@ use Symfony\Component\Process\Process;
  */
 final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
 {
+    private const DEFAULT_LEASE_SECONDS = 900;
+
     private const MAXIMUM_LEASE_SECONDS = 3600;
 
     private readonly DockerSandboxConfig $config;
@@ -131,6 +133,12 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
             $workdir,
         ];
 
+        $leaseTtl = max(1, min(
+            (int) ($options['lease_ttl_seconds'] ?? self::DEFAULT_LEASE_SECONDS),
+            self::MAXIMUM_LEASE_SECONDS,
+        ));
+        // An interrupted start can leave a container without an acknowledged handle.
+        $this->leases->record($containerName, max(1, $this->config->commandTimeoutSeconds) + $leaseTtl);
         $result = $this->runDocker($command);
 
         if ($result['exit_code'] !== 0) {
@@ -138,6 +146,8 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
                 "Docker provision failed for image [{$image}]: ".trim($result['stderr']),
             );
         }
+
+        $this->leases->record($containerName, $leaseTtl);
 
         return new SandboxHandle(
             id: $containerName,
