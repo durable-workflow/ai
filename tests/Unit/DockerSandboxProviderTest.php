@@ -14,6 +14,7 @@ use DurableWorkflow\AI\Providers\DockerSandboxProvider;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 final class DockerSandboxProviderTest extends TestCase
 {
@@ -81,6 +82,59 @@ final class DockerSandboxProviderTest extends TestCase
 
         $this->expectException(UnsupportedSandboxCapabilityException::class);
         $provider->suspend($handle);
+    }
+
+    public function test_interrupted_launch_is_reconciled_from_a_lease_written_before_docker_runs(): void
+    {
+        $launched = [];
+        $removed = [];
+        $provider = new DockerSandboxProvider(
+            config: new DockerSandboxConfig(leaseRoot: $this->leaseRoot),
+            runner: function (array $command) use (&$launched, &$removed): array {
+                if ($command[1] === 'rm') {
+                    $removed[] = $command[3];
+
+                    return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+                }
+
+                $nameFlag = array_search('--name', $command, true);
+                $this->assertIsInt($nameFlag);
+                $sandboxId = $command[$nameFlag + 1];
+                $leasePath = $this->leaseRoot.'/'.$sandboxId.'.json';
+                $this->assertFileExists($leasePath);
+                $launched[] = $sandboxId;
+
+                if (count($launched) === 1) {
+                    throw new RuntimeException('Docker launch acknowledgement was lost');
+                }
+
+                return ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
+            },
+        );
+
+        try {
+            $provider->provision(['lease_ttl_seconds' => 120]);
+            $this->fail('Expected the Docker launch outcome to remain uncertain.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Docker launch acknowledgement was lost', $exception->getMessage());
+        }
+
+        $orphan = $launched[0];
+        $orphanLease = $this->leaseRoot.'/'.$orphan.'.json';
+        $this->assertFileExists($orphanLease);
+        file_put_contents($orphanLease, json_encode(['sandbox_id' => $orphan, 'expires_at' => time() - 1], JSON_THROW_ON_ERROR));
+
+        $before = time();
+        $replacement = $provider->provision(['lease_ttl_seconds' => 120]);
+        $this->assertSame([$orphan], $removed);
+        $this->assertFileDoesNotExist($orphanLease);
+        $replacementLease = file_get_contents($this->leaseRoot.'/'.$replacement->id.'.json');
+        $this->assertIsString($replacementLease);
+        $record = json_decode($replacementLease, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertIsArray($record);
+        $this->assertSame($replacement->id, $record['sandbox_id']);
+        $this->assertGreaterThanOrEqual($before + 120, $record['expires_at']);
+        $this->assertLessThanOrEqual(time() + 120, $record['expires_at']);
     }
 
     public function test_provision_rejects_empty_or_flag_injected_image_as_permanent_error(): void
