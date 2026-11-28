@@ -11,6 +11,9 @@ use DurableWorkflow\AI\Activities\ProvisionSandboxActivity;
 use DurableWorkflow\AI\Activities\ResolveSandboxProviderActivity;
 use DurableWorkflow\AI\Activities\RestoreSandboxActivity;
 use DurableWorkflow\AI\Activities\ResumeSandboxActivity;
+use DurableWorkflow\AI\Activities\Sandbox\DestroySandboxActivity as AtomicDestroySandboxActivity;
+use DurableWorkflow\AI\Activities\Sandbox\RestoreSandboxActivity as AtomicRestoreSandboxActivity;
+use DurableWorkflow\AI\Activities\Sandbox\SnapshotSandboxActivity as AtomicSnapshotSandboxActivity;
 use DurableWorkflow\AI\Activities\SnapshotSandboxActivity;
 use DurableWorkflow\AI\Activities\SuspendSandboxActivity;
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
@@ -37,6 +40,9 @@ final class RedactingWorkerInterceptor extends PassthroughWorkerInterceptor
         DestroySandboxActivity::class,
         InjectSandboxLossActivity::class,
         ResolveSandboxProviderActivity::class,
+        AtomicSnapshotSandboxActivity::class,
+        AtomicRestoreSandboxActivity::class,
+        AtomicDestroySandboxActivity::class,
     ];
 
     /** @var list<class-string> */
