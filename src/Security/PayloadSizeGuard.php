@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DurableWorkflow\AI\Security;
 
 use DurableWorkflow\AI\Exceptions\PayloadLimitExceededException;
+use InvalidArgumentException;
 
 /**
  * Enforces byte limits on sandbox activity inputs and outputs so oversized
@@ -16,16 +17,25 @@ final class PayloadSizeGuard
         private readonly int $defaultMaxOutputBytes = 262144,
         private readonly int $defaultMaxFileBytes = 524288,
         private readonly string $truncationMarker = "\n...[TRUNCATED]...",
-    ) {}
+    ) {
+        self::assertPositiveLimit($this->defaultMaxOutputBytes, 'max_output_bytes');
+        self::assertPositiveLimit($this->defaultMaxFileBytes, 'max_file_bytes');
+    }
 
     public function maxOutputBytes(?int $override = null): int
     {
-        return max(1, $override ?? $this->defaultMaxOutputBytes);
+        $limit = $override ?? $this->defaultMaxOutputBytes;
+        self::assertPositiveLimit($limit, 'max_output_bytes');
+
+        return $limit;
     }
 
     public function maxFileBytes(?int $override = null): int
     {
-        return max(1, $override ?? $this->defaultMaxFileBytes);
+        $limit = $override ?? $this->defaultMaxFileBytes;
+        self::assertPositiveLimit($limit, 'max_file_bytes');
+
+        return $limit;
     }
 
     public function assertInputSize(string $content, string $field, ?int $maxBytes = null): void
@@ -51,11 +61,27 @@ final class PayloadSizeGuard
         $markerLength = strlen($this->truncationMarker);
 
         if ($limit <= $markerLength) {
-            return substr($this->truncationMarker, 0, $limit);
+            return self::safeByteSlice($this->truncationMarker, $limit);
         }
 
-        $prefix = substr($output, 0, $limit - $markerLength);
+        $prefix = self::safeByteSlice($output, $limit - $markerLength);
 
         return $prefix.$this->truncationMarker;
+    }
+
+    private static function safeByteSlice(string $value, int $maxBytes): string
+    {
+        if (function_exists('mb_strcut') && preg_match('//u', $value) === 1) {
+            return mb_strcut($value, 0, $maxBytes, 'UTF-8');
+        }
+
+        return substr($value, 0, $maxBytes);
+    }
+
+    private static function assertPositiveLimit(int $limit, string $name): void
+    {
+        if ($limit < 1) {
+            throw new InvalidArgumentException("Sandbox payload limit [{$name}] must be at least 1 byte.");
+        }
     }
 }

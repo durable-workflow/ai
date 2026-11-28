@@ -12,12 +12,12 @@ use Workflow\V2\Activity;
  */
 final class SnapshotSandboxActivity extends Activity
 {
-    public int $tries = 4;
+    public int $tries = 3;
 
     /**
      * @param  array<string, mixed>  $handle
      */
-    public function handle(array $handle, ?string $operationId = null): string
+    public function handle(array $handle, string $operationId): string
     {
         return (new BaseSnapshotSandboxActivity)->handle($handle, $operationId);
     }

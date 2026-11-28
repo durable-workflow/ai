@@ -10,6 +10,7 @@ use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Contracts\V1\SnapshotReconcilingSandboxProvider;
 use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
 use DurableWorkflow\AI\Exceptions\SandboxGoneException;
+use DurableWorkflow\AI\Exceptions\SandboxPatchException;
 use DurableWorkflow\AI\Exceptions\SandboxProvisionException;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
@@ -344,18 +345,23 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
 
         $absolute = $workspace.DIRECTORY_SEPARATOR.$relative;
 
-        if (! is_file($absolute)) {
+        if (! is_file($absolute) || is_link($absolute)) {
             return new SandboxToolResult(exitCode: 1, stderr: "File not found: {$relative}");
         }
 
+        $original = file_get_contents($absolute);
+
         try {
-            $original = file_get_contents($absolute);
-            $updated = UnifiedDiffApplier::apply($original === false ? '' : $original, $patch);
+            if ($original === false) {
+                throw new SandboxPatchException("Failed to read {$relative}");
+            }
+
+            $updated = UnifiedDiffApplier::apply($original, $patch);
             $written = file_put_contents($absolute, $updated) !== false;
             $result = $written
                 ? new SandboxToolResult(exitCode: 0, stdout: 'patched '.$relative.' '.strlen($updated).' bytes')
                 : new SandboxToolResult(exitCode: 1, stderr: "Failed to write patched {$relative}");
-        } catch (RuntimeException $exception) {
+        } catch (SandboxPatchException $exception) {
             $result = new SandboxToolResult(exitCode: 1, stderr: $exception->getMessage());
         }
 

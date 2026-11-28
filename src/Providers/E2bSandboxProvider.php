@@ -10,6 +10,7 @@ use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Contracts\V1\SnapshotReconcilingSandboxProvider;
 use DurableWorkflow\AI\Exceptions\PermanentSandboxProvisionException;
 use DurableWorkflow\AI\Exceptions\SandboxGoneException;
+use DurableWorkflow\AI\Exceptions\SandboxPatchException;
 use DurableWorkflow\AI\Exceptions\SandboxProvisionException;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
@@ -425,7 +426,7 @@ final class E2bSandboxProvider implements SnapshotReconcilingSandboxProvider
             $result = $writeResult->succeeded()
                 ? new SandboxToolResult(0, 'patched '.$path.' '.strlen($updated).' bytes')
                 : $writeResult;
-        } catch (RuntimeException $exception) {
+        } catch (SandboxPatchException $exception) {
             $result = new SandboxToolResult(1, stderr: $exception->getMessage());
         }
 

@@ -12,7 +12,7 @@ use Workflow\V2\Activity;
  */
 final class RestoreSandboxActivity extends Activity
 {
-    public int $tries = 4;
+    public int $tries = 5;
 
     /**
      * @return array<string, mixed>

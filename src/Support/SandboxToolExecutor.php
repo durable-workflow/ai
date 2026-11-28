@@ -6,6 +6,7 @@ namespace DurableWorkflow\AI\Support;
 
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
 use DurableWorkflow\AI\Exceptions\MissingSecretException;
+use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
 use DurableWorkflow\AI\Exceptions\SandboxGoneException;
 use DurableWorkflow\AI\Laravel\SandboxManager;
 use DurableWorkflow\AI\SandboxHandle;
@@ -39,20 +40,20 @@ final class SandboxToolExecutor
      */
     public function execute(array $handle, array $call, ?int $maxOutputBytes = null): array
     {
-        $sandboxHandle = SandboxHandle::fromArray($handle);
-        $provider = $this->manager->driver($sandboxHandle->provider);
+        try {
+            $sandboxHandle = SandboxHandle::fromArray($handle);
+            $provider = $this->manager->driver($sandboxHandle->provider);
+            $toolCall = SandboxToolCall::fromArray($call);
+            $this->sizeGuard->maxOutputBytes($maxOutputBytes);
+            $injected = $this->secretInjector->injectToolArgs($toolCall->args);
+        } catch (MissingSecretException|SandboxConfigurationException|InvalidArgumentException $exception) {
+            throw new NonRetryableException($exception->getMessage(), previous: $exception);
+        }
+
         $sandboxHandle = $provider->renewLease(
             $sandboxHandle,
             $this->manager->leaseTtlSeconds($provider),
         );
-
-        $toolCall = SandboxToolCall::fromArray($call);
-
-        try {
-            $injected = $this->secretInjector->injectToolArgs($toolCall->args);
-        } catch (MissingSecretException|InvalidArgumentException $exception) {
-            throw new NonRetryableException($exception->getMessage(), previous: $exception);
-        }
 
         $resolvedCall = new SandboxToolCall(
             operationId: $toolCall->operationId,
@@ -63,7 +64,7 @@ final class SandboxToolExecutor
         try {
             $result = $provider->execute($sandboxHandle, $resolvedCall);
         } catch (Throwable $exception) {
-            throw $this->redactException($exception, $injected['secrets']);
+            throw $this->redactException($exception, $injected['secrets'], $maxOutputBytes);
         }
 
         $stdout = $this->sizeGuard->clampOutput(
@@ -81,10 +82,11 @@ final class SandboxToolExecutor
     /**
      * @param  list<string>  $secrets
      */
-    private function redactException(Throwable $exception, array $secrets): Throwable
+    private function redactException(Throwable $exception, array $secrets, ?int $maxOutputBytes = null): Throwable
     {
         $redactedMessage = $this->sizeGuard->clampOutput(
             (string) $this->redactor->redact($exception->getMessage(), $secrets),
+            $maxOutputBytes,
         );
 
         if ($exception instanceof SandboxGoneException) {
