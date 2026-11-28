@@ -8,8 +8,10 @@ use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
 use DurableWorkflow\AI\Contracts\V1\SecretResolver;
 use DurableWorkflow\AI\Security\ConfigSecretResolver;
 use DurableWorkflow\AI\Security\PatternPayloadRedactor;
+use DurableWorkflow\AI\Security\PayloadSizeGuard;
 use DurableWorkflow\AI\Security\RedactingWorkerInterceptor;
 use DurableWorkflow\AI\Security\SecretInjector;
+use DurableWorkflow\AI\Support\SandboxToolExecutor;
 use Illuminate\Support\ServiceProvider;
 
 final class SandboxServiceProvider extends ServiceProvider
@@ -64,6 +66,29 @@ final class SandboxServiceProvider extends ServiceProvider
             RedactingWorkerInterceptor::class,
             fn ($app): RedactingWorkerInterceptor => new RedactingWorkerInterceptor(
                 $app->make(PayloadRedactor::class),
+            ),
+        );
+
+        $this->app->singleton(
+            PayloadSizeGuard::class,
+            function ($app): PayloadSizeGuard {
+                $config = $app->make('config');
+
+                return new PayloadSizeGuard(
+                    defaultMaxOutputBytes: (int) $config->get('durable-workflow-ai.payload_limits.max_output_bytes', 262144),
+                    defaultMaxFileBytes: (int) $config->get('durable-workflow-ai.payload_limits.max_file_bytes', 524288),
+                    truncationMarker: (string) $config->get('durable-workflow-ai.payload_limits.truncation_marker', "\n...[TRUNCATED]..."),
+                );
+            },
+        );
+
+        $this->app->singleton(
+            SandboxToolExecutor::class,
+            fn ($app): SandboxToolExecutor => new SandboxToolExecutor(
+                $app->make(SandboxManager::class),
+                $app->make(SecretInjector::class),
+                $app->make(PayloadRedactor::class),
+                $app->make(PayloadSizeGuard::class),
             ),
         );
     }

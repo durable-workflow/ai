@@ -14,6 +14,7 @@ use DurableWorkflow\AI\Exceptions\SandboxProvisionException;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
 use DurableWorkflow\AI\SandboxToolResult;
+use DurableWorkflow\AI\Support\UnifiedDiffApplier;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\PendingRequest;
@@ -119,6 +120,7 @@ final class E2bSandboxProvider implements SnapshotReconcilingSandboxProvider
             'shell' => $this->executeShell($handle, $call, $accessToken),
             'write_file' => $this->writeFile($handle, $call, $accessToken),
             'read_file' => $this->readFile($handle, $call, $accessToken),
+            'apply_patch' => $this->applyPatch($handle, $call, $accessToken),
             default => new SandboxToolResult(
                 exitCode: 1,
                 stderr: "Unsupported E2B tool type: {$call->type}",
@@ -389,6 +391,45 @@ final class E2bSandboxProvider implements SnapshotReconcilingSandboxProvider
         $this->requireSuccessful($response, $handle, 'read file');
 
         return new SandboxToolResult(0, $response->body());
+    }
+
+    private function applyPatch(
+        SandboxHandle $handle,
+        SandboxToolCall $call,
+        string $accessToken,
+    ): SandboxToolResult {
+        $path = $call->args['path'] ?? null;
+        $patch = $call->args['patch'] ?? null;
+
+        if (! is_string($path) || $path === '' || ! is_string($patch) || $patch === '') {
+            return new SandboxToolResult(1, stderr: 'apply_patch requires path and patch arguments');
+        }
+
+        $readResult = $this->readFile(
+            $handle,
+            new SandboxToolCall($call->operationId, 'read_file', ['path' => $path]),
+            $accessToken,
+        );
+
+        if (! $readResult->succeeded()) {
+            return $readResult;
+        }
+
+        try {
+            $updated = UnifiedDiffApplier::apply($readResult->stdout, $patch);
+            $writeResult = $this->writeFile(
+                $handle,
+                new SandboxToolCall($call->operationId, 'write_file', ['path' => $path, 'contents' => $updated]),
+                $accessToken,
+            );
+            $result = $writeResult->succeeded()
+                ? new SandboxToolResult(0, 'patched '.$path.' '.strlen($updated).' bytes')
+                : $writeResult;
+        } catch (RuntimeException $exception) {
+            $result = new SandboxToolResult(1, stderr: $exception->getMessage());
+        }
+
+        return $result;
     }
 
     private function isMissingFileResponse(Response $response): bool

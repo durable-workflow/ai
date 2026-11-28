@@ -61,4 +61,12 @@ return [
             '/\bgh[pousr]_[A-Za-z0-9]{20,}\b/',
         ],
     ],
+
+    // Byte limits enforced by atomic sandbox activities and tool dispatch so
+    // oversized command output or file writes do not bloat workflow history.
+    'payload_limits' => [
+        'max_output_bytes' => (int) env('DURABLE_AI_MAX_OUTPUT_BYTES', 262144),
+        'max_file_bytes' => (int) env('DURABLE_AI_MAX_FILE_BYTES', 524288),
+        'truncation_marker' => "\n...[TRUNCATED]...",
+    ],
 ];

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add atomic sandbox activities under `Activities\Sandbox\*`
+  (`ExecSandboxCommandActivity`, `ReadSandboxFileActivity`,
+  `WriteSandboxFileActivity`, `ApplySandboxPatchActivity`,
+  `SnapshotSandboxActivity`, `RestoreSandboxActivity`,
+  `DestroySandboxActivity`) with configurable payload size guards
+  (`PayloadSizeGuard`) and `apply_patch` unified-diff support across the local
+  and E2B providers.
 - Add activity-boundary secret injection (`SecretReference`, `SecretResolver`,
   `ConfigSecretResolver`, `SecretInjector`) and payload redaction hooks
   (`PayloadRedactor`, `PatternPayloadRedactor`, `RedactingWorkerInterceptor`) so

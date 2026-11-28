@@ -14,6 +14,7 @@ use DurableWorkflow\AI\Exceptions\SandboxProvisionException;
 use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
 use DurableWorkflow\AI\SandboxToolResult;
+use DurableWorkflow\AI\Support\UnifiedDiffApplier;
 use FilesystemIterator;
 use InvalidArgumentException;
 use PharData;
@@ -100,6 +101,7 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             'shell' => $this->runShell($workspace, $call),
             'write_file' => $this->writeFile($workspace, $call),
             'read_file' => $this->readFile($workspace, $call),
+            'apply_patch' => $this->applyPatch($workspace, $call),
             default => new SandboxToolResult(
                 exitCode: 1,
                 stderr: "Unsupported tool type: {$call->type}",
@@ -329,6 +331,35 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
         return $contents === false
             ? new SandboxToolResult(exitCode: 1, stderr: "Failed to read {$relative}")
             : new SandboxToolResult(exitCode: 0, stdout: $contents);
+    }
+
+    private function applyPatch(string $workspace, SandboxToolCall $call): SandboxToolResult
+    {
+        $relative = $this->safeRelativePath($call->args['path'] ?? null);
+        $patch = $call->args['patch'] ?? null;
+
+        if ($relative === null || ! is_string($patch) || $patch === '') {
+            return new SandboxToolResult(exitCode: 1, stderr: 'apply_patch requires a safe relative path and non-empty patch');
+        }
+
+        $absolute = $workspace.DIRECTORY_SEPARATOR.$relative;
+
+        if (! is_file($absolute)) {
+            return new SandboxToolResult(exitCode: 1, stderr: "File not found: {$relative}");
+        }
+
+        try {
+            $original = file_get_contents($absolute);
+            $updated = UnifiedDiffApplier::apply($original === false ? '' : $original, $patch);
+            $written = file_put_contents($absolute, $updated) !== false;
+            $result = $written
+                ? new SandboxToolResult(exitCode: 0, stdout: 'patched '.$relative.' '.strlen($updated).' bytes')
+                : new SandboxToolResult(exitCode: 1, stderr: "Failed to write patched {$relative}");
+        } catch (RuntimeException $exception) {
+            $result = new SandboxToolResult(exitCode: 1, stderr: $exception->getMessage());
+        }
+
+        return $result;
     }
 
     private function requireWorkspace(SandboxHandle $handle): string
