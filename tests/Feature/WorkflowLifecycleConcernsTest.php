@@ -159,6 +159,39 @@ final class WorkflowLifecycleConcernsTest extends TestCase
         $this->assertTrue($output['messages'][1]['compacted']);
         $this->assertSame('msg-2', $output['messages'][2]['content']);
     }
+
+    public function test_multi_cycle_compaction_replaces_prior_compacted_summary(): void
+    {
+        $helper = new class
+        {
+            use CompactsAgentHistory;
+
+            /**
+             * @param  list<array<string, mixed>>  $messages
+             * @return list<array<string, mixed>>
+             */
+            public function compact(array $messages, int $retainTail, ?string $summary): array
+            {
+                return $this->compactMessages($messages, $retainTail, $summary);
+            }
+        };
+
+        $first = $helper->compact([
+            ['role' => 'system', 'content' => 'Base system'],
+            ['role' => 'user', 'content' => 'turn 1'],
+            ['role' => 'assistant', 'content' => 'reply 1'],
+        ], 1, 'Summary 1');
+
+        $second = $helper->compact([
+            ...$first,
+            ['role' => 'user', 'content' => 'turn 2'],
+        ], 1, 'Summary 2');
+
+        $this->assertCount(3, $second);
+        $this->assertSame('Base system', $second[0]['content']);
+        $this->assertSame('Summary 2', $second[1]['content']);
+        $this->assertSame('turn 2', $second[2]['content']);
+    }
 }
 
 final class ApprovalGateTestWorkflow extends Workflow

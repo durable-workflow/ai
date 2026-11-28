@@ -50,8 +50,13 @@ trait CompactsAgentHistory
 
         $systemMessages = [];
         $nonSystem = [];
+        $replaceCompacted = $summary !== null && trim($summary) !== '';
 
         foreach ($messages as $message) {
+            if ($replaceCompacted && ($message['compacted'] ?? false) === true) {
+                continue;
+            }
+
             if (($message['role'] ?? null) === 'system' && $nonSystem === []) {
                 $systemMessages[] = $message;
 
@@ -64,7 +69,7 @@ trait CompactsAgentHistory
         $tail = $retainTail === 0 ? [] : array_slice($nonSystem, -$retainTail);
         $compacted = $systemMessages;
 
-        if ($summary !== null && trim($summary) !== '') {
+        if ($replaceCompacted) {
             $compacted[] = [
                 'role' => 'system',
                 'content' => $summary,

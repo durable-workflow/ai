@@ -100,6 +100,9 @@ trait HandlesApprovalGates
             return $this->approvalDecisions[$normalized];
         }
 
-        return ApprovalDecision::timedOut($normalized, 'Approval request timed out.');
+        $timedOut = ApprovalDecision::timedOut($normalized, 'Approval request timed out.');
+        $this->approvalDecisions[$normalized] = $timedOut;
+
+        return $timedOut;
     }
 }
