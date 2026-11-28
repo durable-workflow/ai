@@ -29,6 +29,21 @@ return [
             'sandbox_base_url' => env('E2B_SANDBOX_BASE_URL', 'https://sandbox.e2b.app'),
             'timeout_seconds' => (int) env('E2B_REQUEST_TIMEOUT_SECONDS', 300),
         ],
+
+        'docker' => [
+            'binary' => env('DURABLE_AI_DOCKER_BINARY', 'docker'),
+            'image' => env('DURABLE_AI_DOCKER_IMAGE', 'alpine:3.20'),
+            'workdir' => env('DURABLE_AI_DOCKER_WORKDIR', '/workspace'),
+            'cpus' => (string) env('DURABLE_AI_DOCKER_CPUS', '1'),
+            'memory' => (string) env('DURABLE_AI_DOCKER_MEMORY', '512m'),
+            'pids_limit' => (int) env('DURABLE_AI_DOCKER_PIDS_LIMIT', 128),
+            'network' => env('DURABLE_AI_DOCKER_NETWORK', 'none'),
+            'lease_root' => env(
+                'DURABLE_AI_DOCKER_LEASE_ROOT',
+                storage_path('durable-workflow-ai/docker-leases'),
+            ),
+            'timeout_seconds' => (int) env('DURABLE_AI_DOCKER_TIMEOUT_SECONDS', 60),
+        ],
     ],
 
     // Named secrets resolved at the Activity/Worker boundary so raw credentials

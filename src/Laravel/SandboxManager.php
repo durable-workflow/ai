@@ -8,6 +8,8 @@ use DurableWorkflow\AI\Contracts\V1\SandboxCapability;
 use DurableWorkflow\AI\Contracts\V1\SandboxProvider;
 use DurableWorkflow\AI\Contracts\V1\SnapshotDeletingSandboxProvider;
 use DurableWorkflow\AI\Exceptions\SandboxConfigurationException;
+use DurableWorkflow\AI\Providers\DockerSandboxConfig;
+use DurableWorkflow\AI\Providers\DockerSandboxProvider;
 use DurableWorkflow\AI\Providers\E2bSandboxProvider;
 use DurableWorkflow\AI\Providers\LocalSubprocessSandboxProvider;
 use Illuminate\Contracts\Container\Container;
@@ -142,6 +144,10 @@ final class SandboxManager
             sandboxBaseUrl: (string) ($config['sandbox_base_url'] ?? 'https://sandbox.e2b.app'),
             timeoutSeconds: (int) ($config['timeout_seconds'] ?? 300),
             http: $container->make(Factory::class),
+        );
+
+        $this->factories['docker'] = static fn (Container $container, array $config): SandboxProvider => new DockerSandboxProvider(
+            config: DockerSandboxConfig::fromArray($config),
         );
     }
 }
