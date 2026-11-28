@@ -214,13 +214,20 @@ final class DockerSandboxProvider implements SnapshotReconcilingSandboxProvider
         $this->capabilities()->require(SandboxCapability::Restore, $this->name());
         self::assertValidIdentifier($snapshotId, '/^[A-Za-z0-9][A-Za-z0-9_.:\/@-]+$/', 'snapshot');
 
-        $inspect = $this->runDocker([$this->config->dockerBinary, 'image', 'inspect', $snapshotId]);
+        $inspect = $this->runDocker([
+            $this->config->dockerBinary,
+            'image',
+            'inspect',
+            '--format',
+            '{{.Config.WorkingDir}}',
+            $snapshotId,
+        ]);
 
         if ($inspect['exit_code'] !== 0) {
             throw new SandboxProvisionException("Docker snapshot image [{$snapshotId}] was not found.");
         }
 
-        return $this->provision(['image' => $snapshotId]);
+        return $this->provision(['image' => $snapshotId, 'workdir' => trim($inspect['stdout'])]);
     }
 
     public function deleteSnapshot(string $snapshotId): void

@@ -5,7 +5,8 @@
 - Add the container-isolated `DockerSandboxProvider` (`docker` driver) with
   explicit CPU, memory, PID, network, and `--init` resource caps, bounded lease
   reconciliation, deterministic `docker commit` snapshot reconciliation, and
-  `shell`/`read_file`/`write_file`/`apply_patch` support.
+  `shell`/`read_file`/`write_file`/`apply_patch` support. Docker starts are
+  tracked before launch, and recovery restores the checkpoint working directory.
 - Add reusable Human-in-the-Loop and lifecycle workflow concerns under
   `Workflows\Concerns\*` (`HandlesApprovalGates` with `awaitApproval()`,
   `ManagesIdleSandbox` with idle-timeout auto-snapshot/restore, and
