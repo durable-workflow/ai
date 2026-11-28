@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add LLM and tool-call activity bridges (`CallModelActivity`, `ModelManager`,
+  `ModelDriver`, `CallableModelDriver`), `ActivityTool` / `ActivityToolRegistry`
+  for exposing any Durable Workflow Activity as an LLM tool, and
+  `CallMcpToolActivity` backed by `McpConnectionPool` with idle-timeout
+  eviction.
 - Add atomic sandbox activities under `Activities\Sandbox\*`
   (`ExecSandboxCommandActivity`, `ReadSandboxFileActivity`,
   `WriteSandboxFileActivity`, `ApplySandboxPatchActivity`,

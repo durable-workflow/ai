@@ -69,4 +69,17 @@ return [
         'max_file_bytes' => (int) env('DURABLE_AI_MAX_FILE_BYTES', 524288),
         'truncation_marker' => "\n...[TRUNCATED]...",
     ],
+
+    // Pluggable LLM drivers (Prism, Neuron AI, Laravel AI SDK, or custom
+    // adapters registered via ModelManager::extend()).
+    'models' => [
+        'default' => env('DURABLE_AI_MODEL_DRIVER', 'default'),
+        'drivers' => [],
+    ],
+
+    // Worker-side MCP transport connection pool settings.
+    'mcp' => [
+        'idle_timeout_seconds' => (int) env('DURABLE_AI_MCP_IDLE_TIMEOUT', 300),
+        'max_connections' => (int) env('DURABLE_AI_MCP_MAX_CONNECTIONS', 16),
+    ],
 ];

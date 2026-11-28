@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DurableWorkflow\AI\Laravel;
 
+use DurableWorkflow\AI\Agent\McpConnectionPool;
 use DurableWorkflow\AI\Contracts\V1\PayloadRedactor;
 use DurableWorkflow\AI\Contracts\V1\SecretResolver;
 use DurableWorkflow\AI\Security\ConfigSecretResolver;
@@ -90,6 +91,23 @@ final class SandboxServiceProvider extends ServiceProvider
                 $app->make(PayloadRedactor::class),
                 $app->make(PayloadSizeGuard::class),
             ),
+        );
+
+        $this->app->singleton(
+            ModelManager::class,
+            fn ($app): ModelManager => new ModelManager($app, $app->make('config')),
+        );
+
+        $this->app->singleton(
+            McpConnectionPool::class,
+            function ($app): McpConnectionPool {
+                $config = $app->make('config');
+
+                return new McpConnectionPool(
+                    idleTimeoutSeconds: max(1, (int) $config->get('durable-workflow-ai.mcp.idle_timeout_seconds', 300)),
+                    maxConnections: max(1, (int) $config->get('durable-workflow-ai.mcp.max_connections', 16)),
+                );
+            },
         );
     }
 
