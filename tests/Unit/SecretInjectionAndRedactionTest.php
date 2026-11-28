@@ -126,6 +126,8 @@ final class SecretInjectionAndRedactionTest extends TestCase
                 'api_key' => 'plain-secret-key',
                 'nested' => [
                     'auth_token' => 'tok-123',
+                    'prompt_tokens' => 512,
+                    'completion_tokens' => 128,
                     'note' => 'Header: Bearer abc.def.ghi and value=runtime-secret-xyz',
                     'count' => 42,
                 ],
@@ -138,6 +140,8 @@ final class SecretInjectionAndRedactionTest extends TestCase
             'api_key' => '[REDACTED]',
             'nested' => [
                 'auth_token' => '[REDACTED]',
+                'prompt_tokens' => 512,
+                'completion_tokens' => 128,
                 'note' => 'Header: [REDACTED] and value=[REDACTED]',
                 'count' => 42,
             ],

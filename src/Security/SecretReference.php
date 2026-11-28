@@ -51,16 +51,14 @@ final class SecretReference
             return $value;
         }
 
-        if (! is_array($value) || count($value) !== 1 || ! array_key_exists(self::MARKER_KEY, $value)) {
-            return null;
+        if (is_array($value) && count($value) === 1 && array_key_exists(self::MARKER_KEY, $value)) {
+            $name = $value[self::MARKER_KEY];
+
+            if (is_string($name) && trim($name) !== '') {
+                return new self($name);
+            }
         }
 
-        $name = $value[self::MARKER_KEY];
-
-        if (! is_string($name) || trim($name) === '') {
-            return null;
-        }
-
-        return new self($name);
+        return null;
     }
 }

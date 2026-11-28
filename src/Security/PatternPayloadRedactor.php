@@ -132,7 +132,13 @@ final class PatternPayloadRedactor implements PayloadRedactor
         $normalized = strtolower($key);
 
         foreach ($this->sensitiveKeys as $sensitive) {
-            if (str_contains($normalized, $sensitive)) {
+            if ($normalized === $sensitive) {
+                return true;
+            }
+
+            $pattern = '/(?:^|[^a-z0-9])'.preg_quote($sensitive, '/').'(?:$|[^a-z0-9])/';
+
+            if (preg_match($pattern, $normalized) === 1) {
                 return true;
             }
         }

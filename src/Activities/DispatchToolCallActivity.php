@@ -11,6 +11,7 @@ use DurableWorkflow\AI\SandboxHandle;
 use DurableWorkflow\AI\SandboxToolCall;
 use DurableWorkflow\AI\SandboxToolResult;
 use DurableWorkflow\AI\Security\SecretInjector;
+use InvalidArgumentException;
 use Workflow\Exceptions\NonRetryableException;
 use Workflow\V2\Activity;
 
@@ -37,7 +38,7 @@ final class DispatchToolCallActivity extends Activity
 
         try {
             $injected = app(SecretInjector::class)->injectToolArgs($toolCall->args);
-        } catch (MissingSecretException $exception) {
+        } catch (MissingSecretException|InvalidArgumentException $exception) {
             throw new NonRetryableException($exception->getMessage(), previous: $exception);
         }
 

@@ -242,24 +242,16 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             return new SandboxToolResult(exitCode: 1, stderr: 'shell tool requires a command argument');
         }
 
-        $environment = $call->args['env'] ?? null;
+        $environment = $this->extractShellEnvironment($call->args['env'] ?? null);
 
-        if ($environment !== null) {
-            if (! is_array($environment)) {
-                return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
-            }
-
-            foreach ($environment as $key => $value) {
-                if (! is_string($key) || ! is_string($value)) {
-                    return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
-                }
-            }
+        if ($environment === false) {
+            return new SandboxToolResult(exitCode: 1, stderr: 'shell tool env argument must be a string map');
         }
 
         $process = Process::fromShellCommandline(
             $command,
             $workspace,
-            is_array($environment) && $environment !== [] ? $environment : null,
+            $environment !== [] ? $environment : null,
             null,
             (float) $timeout,
         );
@@ -270,6 +262,32 @@ final class LocalSubprocessSandboxProvider implements SnapshotReconcilingSandbox
             stdout: $process->getOutput(),
             stderr: $process->getErrorOutput(),
         );
+    }
+
+    /**
+     * @return array<string, string>|false
+     */
+    private function extractShellEnvironment(mixed $environment): array|false
+    {
+        if ($environment === null) {
+            return [];
+        }
+
+        if (! is_array($environment)) {
+            return false;
+        }
+
+        $validated = [];
+
+        foreach ($environment as $key => $value) {
+            if (! is_string($key) || ! is_string($value)) {
+                return false;
+            }
+
+            $validated[$key] = $value;
+        }
+
+        return $validated;
     }
 
     private function writeFile(string $workspace, SandboxToolCall $call): SandboxToolResult

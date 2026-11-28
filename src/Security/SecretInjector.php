@@ -25,65 +25,91 @@ final class SecretInjector
     public function injectToolArgs(array $args): array
     {
         $secrets = [];
-        $env = $args['env'] ?? [];
 
-        if (is_array($env)) {
-            $resolvedEnv = [];
-
-            foreach ($env as $key => $value) {
-                $reference = SecretReference::fromMixed($value);
-
-                if ($reference !== null) {
-                    $resolved = $this->resolver->resolve($reference->name);
-                    $resolvedEnv[$key] = $resolved;
-                    $secrets[] = $resolved;
-
-                    continue;
-                }
-
-                $resolvedEnv[$key] = $value;
-            }
-
-            if ($resolvedEnv !== [] || array_key_exists('env', $args)) {
-                $args['env'] = $resolvedEnv;
-            }
+        if (is_array($args['env'] ?? null)) {
+            [$args['env'], $inlineSecrets] = $this->resolveInlineEnvSecrets($args['env']);
+            $secrets = [...$secrets, ...$inlineSecrets];
         }
 
         if (array_key_exists('env_secrets', $args)) {
             $envSecrets = $args['env_secrets'];
             unset($args['env_secrets']);
 
-            if (! is_array($envSecrets)) {
-                throw new InvalidArgumentException('Tool call env_secrets argument must be a map of env var names to secret names.');
-            }
-
-            $targetEnv = is_array($args['env'] ?? null) ? $args['env'] : [];
-
-            foreach ($envSecrets as $envVar => $secretRef) {
-                if (! is_string($envVar) || trim($envVar) === '') {
-                    throw new InvalidArgumentException('Tool call env_secrets keys must be non-empty environment variable names.');
-                }
-
-                $reference = SecretReference::fromMixed($secretRef);
-                $secretName = $reference !== null
-                    ? $reference->name
-                    : (is_string($secretRef) ? $secretRef : '');
-
-                if (trim($secretName) === '') {
-                    throw new InvalidArgumentException("Tool call env_secrets entry [{$envVar}] must reference a non-empty secret name.");
-                }
-
-                $resolved = $this->resolver->resolve($secretName);
-                $targetEnv[$envVar] = $resolved;
-                $secrets[] = $resolved;
-            }
-
-            $args['env'] = $targetEnv;
+            $baseEnv = is_array($args['env'] ?? null) ? $args['env'] : [];
+            [$args['env'], $mappedSecrets] = $this->resolveEnvSecretsMap($baseEnv, $envSecrets);
+            $secrets = [...$secrets, ...$mappedSecrets];
         }
 
         return [
             'args' => $args,
             'secrets' => $secrets,
         ];
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $env
+     * @return array{0: array<mixed, mixed>, 1: list<string>}
+     */
+    private function resolveInlineEnvSecrets(array $env): array
+    {
+        $resolvedEnv = [];
+        $secrets = [];
+
+        foreach ($env as $key => $value) {
+            $reference = SecretReference::fromMixed($value);
+
+            if ($reference === null) {
+                $resolvedEnv[$key] = $value;
+
+                continue;
+            }
+
+            $resolved = $this->resolver->resolve($reference->name);
+            $resolvedEnv[$key] = $resolved;
+            $secrets[] = $resolved;
+        }
+
+        return [$resolvedEnv, $secrets];
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $targetEnv
+     * @return array{0: array<mixed, mixed>, 1: list<string>}
+     */
+    private function resolveEnvSecretsMap(array $targetEnv, mixed $envSecrets): array
+    {
+        if (! is_array($envSecrets)) {
+            throw new InvalidArgumentException('Tool call env_secrets argument must be a map of env var names to secret names.');
+        }
+
+        $secrets = [];
+
+        foreach ($envSecrets as $envVar => $secretRef) {
+            if (! is_string($envVar) || trim($envVar) === '') {
+                throw new InvalidArgumentException('Tool call env_secrets keys must be non-empty environment variable names.');
+            }
+
+            $secretName = $this->extractSecretName($envVar, $secretRef);
+            $resolved = $this->resolver->resolve($secretName);
+            $targetEnv[$envVar] = $resolved;
+            $secrets[] = $resolved;
+        }
+
+        return [$targetEnv, $secrets];
+    }
+
+    private function extractSecretName(string $envVar, mixed $secretRef): string
+    {
+        $reference = SecretReference::fromMixed($secretRef);
+
+        if ($reference !== null) {
+            return $reference->name;
+        }
+
+        if (is_string($secretRef) && trim($secretRef) !== '') {
+            return $secretRef;
+        }
+
+        throw new InvalidArgumentException("Tool call env_secrets entry [{$envVar}] must reference a non-empty secret name.");
     }
 }
