@@ -44,29 +44,15 @@ jobs:
           --workflow-directory .github/workflows
 
   test:
-    name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
-    runs-on: ubuntu-latest
+    name: PHP ${{ matrix.php }} / Laravel ${{ matrix.php == '8.4' && '13' || '12' }}
+    needs: action-policy
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - php: '8.2'
-            laravel: '12'
-            framework: '^12.61.1'
-            testbench: '^10.0'
-            phpunit: '^11.0'
-          - php: '8.3'
-            laravel: '12'
-            framework: '^12.61.1'
-            testbench: '^10.0'
-            phpunit: '^11.0'
-          - php: '8.4'
-            laravel: '13'
-            framework: '^13.0'
-            testbench: '^11.0'
-            phpunit: '^12.0'
+        php: ['8.2', '8.3', '8.4']
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -83,22 +69,37 @@ jobs:
         with:
           clients: pip,python,composer,curl,git
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
+      - name: Check out the pinned PHP build recipe
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          php-version: ${{ matrix.php }}
-          coverage: none
-          tools: composer:2.10.3
+          repository: durable-workflow/sdk-php
+          ref: 30cff2e176aa75418d307bdc1c26fddcc1f6605e
+          path: .php-build-source
+          persist-credentials: false
+
+      - name: Check out the fixed APT prerequisite
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: durable-workflow/.github
+          ref: 18783be6bef737cc778e4c7282a8797e39daa61a
+          path: .fixed-apt-source
+          persist-credentials: false
+
+      - name: Install the pinned PHP test runtime
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/setup-php-container.sh" "${{ matrix.php }}"
 
       - name: Verify Composer trust before selecting compatibility dependencies
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7 # clean-trust
 
       - name: Select compatibility dependencies
         run: |
-          composer require --no-update "laravel/framework:${{ matrix.framework }}"
-          composer require --dev --no-update \
-            "orchestra/testbench:${{ matrix.testbench }}" \
-            "phpunit/phpunit:${{ matrix.phpunit }}"
+          case "${{ matrix.php }}" in
+            8.2|8.3) framework='^12.61.1'; testbench='^10.0'; phpunit='^11.0' ;;
+            8.4) framework='^13.0'; testbench='^11.0'; phpunit='^12.0' ;;
+            *) exit 2 ;;
+          esac
+          composer require --no-update "laravel/framework:$framework"
+          composer require --dev --no-update "orchestra/testbench:$testbench" "phpunit/phpunit:$phpunit"
 
       - name: Verify Composer trust before dependency requests
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7 # clean-trust
@@ -122,7 +123,7 @@ jobs:
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7 # clean-trust
 
       - name: Run static analysis
-        run: composer stan
+        run: composer stan -- --memory-limit=512M
 
       - name: Verify Composer trust before test scripts
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@75587fc33ff40c34f32ef777293dad56bb6f48c7 # clean-trust
