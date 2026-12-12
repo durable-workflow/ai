@@ -38,7 +38,7 @@ These are starting points, not an exhaustive ranking.
 ### Durable Workflow
 
 [Durable Workflow](https://durable-workflow.com/) offers code-defined durable
-workflows with first-party Go (preview), PHP, Python, and Rust service-mode SDKs sharing a
+workflows with first-party Go, PHP, Python, and Rust service-mode SDKs sharing a
 portable protocol. It can run as a managed Cloud runtime, a self-hosted Server,
 or an embedded Laravel runtime. Consider it when polyglot Go/PHP/Python/Rust
 coordination, Laravel integration, inspectable agent workflows, or control over
